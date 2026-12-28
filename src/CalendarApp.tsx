@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   EVENT_COLORS,
   deleteEvent,
@@ -6,6 +7,7 @@ import {
   getEventLinkError,
   getEventRangeError,
   getDateSegments,
+  getMonthEventDisplayCount,
   getMonthGrid,
   getWeekGrid,
   getTimedEventDurationMinutes,
@@ -94,12 +96,27 @@ const longDateFormatter = new Intl.DateTimeFormat(undefined, {
 const monthFormatter = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 const monthDayFormatter = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const eventDateFormatter = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const weekdayInitials = Array.from({ length: 7 }, (_, index) => weekdayFormatter.format(new Date(2024, 0, 7 + index)).slice(0, 1));
+const dateInputOrder = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  calendar: "gregory",
+}).formatToParts(new Date(2001, 10, 22))
+  .flatMap((part) => part.type === "year" || part.type === "month" || part.type === "day" ? [part.type] : []);
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 function shiftDate(date: Date, amount: number) {
   const shifted = new Date(date);
   shifted.setDate(shifted.getDate() + amount);
   return shifted;
+}
+
+function shiftMonth(date: Date, amount: number) {
+  const month = new Date(date.getFullYear(), date.getMonth() + amount, 1);
+  const lastDay = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  month.setDate(Math.min(date.getDate(), lastDay));
+  return month;
 }
 
 function formatTime(value: string) {
@@ -177,6 +194,285 @@ function Chevron({ direction }: { direction: "left" | "right" }) {
   );
 }
 
+function getPopoverPosition(anchor: DOMRect, popover: HTMLElement) {
+  const edge = 8;
+  const width = Math.min(popover.offsetWidth, window.innerWidth - edge * 2);
+  const height = Math.min(popover.offsetHeight, window.innerHeight - edge * 2);
+  const left = clamp(anchor.left, edge, window.innerWidth - width - edge);
+  const below = anchor.bottom + 6;
+  const top = below + height <= window.innerHeight - edge
+    ? below
+    : Math.max(edge, anchor.top - height - 6);
+  return { left, top };
+}
+
+function dateFromInput(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const values = value.trim().split(/[./\-\s]+/);
+    if (values.length !== 3 || values.some((part) => !/^\d+$/.test(part))) return null;
+    if (values[dateInputOrder.indexOf("year")].length !== 4) return null;
+    const parts: Partial<Record<"year" | "month" | "day", number>> = {};
+    dateInputOrder.forEach((part, index) => { parts[part] = Number(values[index]); });
+    if (parts.year === undefined || parts.month === undefined || parts.day === undefined) return null;
+    value = `${String(parts.year).padStart(4, "0")}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  }
+  try {
+    return parseDateKey(value);
+  } catch {
+    return null;
+  }
+}
+
+interface DatePickerFieldProps {
+  id: string;
+  name: string;
+  label: string;
+  value: string;
+  theme: CalendarTheme;
+  minDate?: string;
+  onChange: (value: string) => void;
+  required?: boolean;
+}
+
+function DatePickerField({
+  id,
+  name,
+  label,
+  value,
+  theme,
+  minDate,
+  onChange,
+  required = false,
+}: DatePickerFieldProps) {
+  const selectedDate = dateFromInput(value);
+  const [isOpen, setIsOpen] = useState(false);
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    const initialDate = selectedDate ?? dateFromInput(minDate ?? "") ?? new Date();
+    return new Date(initialDate.getFullYear(), initialDate.getMonth(), 1);
+  });
+  const [focusedDate, setFocusedDate] = useState(value);
+  const [position, setPosition] = useState({ left: 8, top: 8 });
+  const inputRef = useRef<HTMLInputElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const dayRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocusDate = useRef<string | null>(null);
+  const skipFocusOpen = useRef(false);
+  const monthDays = useMemo(
+    () => getMonthGrid(visibleMonth.getFullYear(), visibleMonth.getMonth()),
+    [visibleMonth],
+  );
+  const todayKey = formatDateKey(new Date());
+  const minimumDate = dateFromInput(minDate ?? "");
+  const minimumKey = minimumDate ? formatDateKey(minimumDate) : undefined;
+  const monthTitle = monthFormatter.format(visibleMonth);
+
+  function openPicker() {
+    const initialDate = selectedDate ?? minimumDate ?? new Date();
+    const initialKey = formatDateKey(initialDate);
+    setVisibleMonth(new Date(initialDate.getFullYear(), initialDate.getMonth(), 1));
+    setFocusedDate(initialKey);
+    setIsOpen(true);
+  }
+
+  function setFocusDate(date: Date) {
+    const key = formatDateKey(date);
+    pendingFocusDate.current = key;
+    setFocusedDate(key);
+    setVisibleMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+  }
+
+  function changeMonth(amount: number) {
+    const nextMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + amount, 1);
+    setVisibleMonth(nextMonth);
+    const focused = dateFromInput(focusedDate);
+    const day = Math.min(focused?.getDate() ?? 1, new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 0).getDate());
+    setFocusedDate(formatDateKey(new Date(nextMonth.getFullYear(), nextMonth.getMonth(), day)));
+  }
+
+  function selectDate(date: Date) {
+    const key = formatDateKey(date);
+    if (minimumKey && key < minimumKey) return;
+    onChange(key);
+    setIsOpen(false);
+    focusInput();
+  }
+
+  function focusInput() {
+    skipFocusOpen.current = true;
+    inputRef.current?.focus();
+    window.requestAnimationFrame(() => { skipFocusOpen.current = false; });
+  }
+
+  useLayoutEffect(() => {
+    if (!isOpen || !pendingFocusDate.current) return;
+    dayRefs.current.get(pendingFocusDate.current)?.focus();
+    pendingFocusDate.current = null;
+  }, [focusedDate, isOpen, visibleMonth]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const updatePosition = () => {
+      const anchor = inputRef.current?.getBoundingClientRect();
+      const popover = popoverRef.current;
+      if (anchor && popover) setPosition(getPopoverPosition(anchor, popover));
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    function closeOnOutsidePointer(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)
+        || inputRef.current?.contains(target)
+        || popoverRef.current?.contains(target)) return;
+      setIsOpen(false);
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setIsOpen(false);
+      focusInput();
+    }
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isOpen]);
+
+  function handleDayKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, date: Date) {
+    let nextDate: Date | null = null;
+    if (event.key === "ArrowLeft") nextDate = shiftDate(date, -1);
+    if (event.key === "ArrowRight") nextDate = shiftDate(date, 1);
+    if (event.key === "ArrowUp") nextDate = shiftDate(date, -7);
+    if (event.key === "ArrowDown") nextDate = shiftDate(date, 7);
+    if (event.key === "Home") nextDate = shiftDate(date, -date.getDay());
+    if (event.key === "End") nextDate = shiftDate(date, 6 - date.getDay());
+    if (event.key === "PageUp") {
+      nextDate = shiftMonth(date, -(event.shiftKey ? 12 : 1));
+    }
+    if (event.key === "PageDown") {
+      nextDate = shiftMonth(date, event.shiftKey ? 12 : 1);
+    }
+    if (!nextDate) return;
+    if (minimumDate && nextDate < minimumDate) nextDate = minimumDate;
+    event.preventDefault();
+    setFocusDate(nextDate);
+  }
+
+  return (
+    <div className="date-picker-field" data-theme={theme}>
+      <input
+        className="date-picker-input"
+        id={id}
+        name={name}
+        type="text"
+        autoComplete="off"
+        placeholder="YYYY-MM-DD"
+        value={value}
+        onChange={(event) => {
+          const date = dateFromInput(event.target.value);
+          onChange(date ? formatDateKey(date) : event.target.value);
+        }}
+        onFocus={() => {
+          if (skipFocusOpen.current) {
+            skipFocusOpen.current = false;
+            return;
+          }
+          openPicker();
+        }}
+        onClick={openPicker}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            openPicker();
+            const key = formatDateKey(selectedDate ?? minimumDate ?? new Date());
+            pendingFocusDate.current = key;
+            window.requestAnimationFrame(() => dayRefs.current.get(key)?.focus());
+          }
+        }}
+        ref={inputRef}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-controls={`${id}-calendar`}
+        required={required}
+      />
+      <button
+        className="date-picker-trigger"
+        type="button"
+        aria-label={`Choose ${label.toLowerCase()}`}
+        onClick={openPicker}
+      >
+        <CalendarIcon />
+      </button>
+      {isOpen && createPortal(
+        <div
+          className="date-picker-popover"
+          data-theme={theme}
+          id={`${id}-calendar`}
+          role="dialog"
+          aria-label={`${label} calendar`}
+          ref={popoverRef}
+          style={position}
+        >
+          <div className="date-picker-heading">
+            <strong>{monthTitle}</strong>
+            <div>
+              <button className="icon-button mini-arrow" type="button" onClick={() => changeMonth(-1)} aria-label="Previous month">
+                <Chevron direction="left" />
+              </button>
+              <button className="icon-button mini-arrow" type="button" onClick={() => changeMonth(1)} aria-label="Next month">
+                <Chevron direction="right" />
+              </button>
+            </div>
+          </div>
+          <div className="date-picker-grid" role="grid" aria-label={monthTitle}>
+            {weekdayInitials.map((day, index) => <span className="date-picker-weekday" key={`${index}-${day}`}>{day}</span>)}
+            {monthDays.map((date) => {
+              const key = formatDateKey(date);
+              const disabled = minimumKey !== undefined && key < minimumKey;
+              return (
+                <button
+                  className={[
+                    "date-picker-day",
+                    date.getMonth() !== visibleMonth.getMonth() ? "date-picker-outside" : "",
+                    key === todayKey ? "date-picker-today" : "",
+                    key === value ? "date-picker-selected" : "",
+                  ].filter(Boolean).join(" ")}
+                  key={key}
+                  type="button"
+                  ref={(element) => {
+                    if (element) dayRefs.current.set(key, element);
+                    else dayRefs.current.delete(key);
+                  }}
+                  onClick={() => selectDate(date)}
+                  onKeyDown={(event) => handleDayKeyDown(event, date)}
+                  aria-label={longDateFormatter.format(date)}
+                  aria-pressed={key === value}
+                  disabled={disabled}
+                  tabIndex={key === focusedDate && !disabled ? 0 : -1}
+                >
+                  {date.getDate()}
+                </button>
+              );
+            })}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [miniMonth, setMiniMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
@@ -191,12 +487,19 @@ function App() {
   const [groupDraft, setGroupDraft] = useState<GroupDraft | null>(null);
   const [calendarDraft, setCalendarDraft] = useState<CalendarDraft | null>(null);
   const [groupToDelete, setGroupToDelete] = useState<CalendarGroup | null>(null);
+  const [monthEventCapacities, setMonthEventCapacities] = useState<Record<string, number>>({});
+  const [moreEventsDate, setMoreEventsDate] = useState<Date | null>(null);
+  const [moreEventsPosition, setMoreEventsPosition] = useState({ left: 8, top: 8 });
+  const [readOnlyEvent, setReadOnlyEvent] = useState<CalendarEvent | null>(null);
   const [storageError, setStorageError] = useState("");
   const [themeError, setThemeError] = useState("");
   const [formError, setFormError] = useState("");
   const [now, setNow] = useState(() => new Date());
   const timelineRef = useRef<HTMLDivElement>(null);
   const weekHeaderRef = useRef<HTMLDivElement>(null);
+  const monthEventListRefs = useRef(new Map<string, HTMLDivElement>());
+  const moreEventsPopoverRef = useRef<HTMLDivElement>(null);
+  const moreEventsTriggerRef = useRef<HTMLButtonElement>(null);
   const gestureRef = useRef<EventGesture | null>(null);
   const suppressClickRef = useRef(false);
 
@@ -268,6 +571,76 @@ function App() {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (view !== "month" || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      setMonthEventCapacities((current) => {
+        let changed = false;
+        const next = { ...current };
+        for (const entry of entries) {
+          const key = (entry.target as HTMLElement).dataset.date;
+          if (!key) continue;
+          const capacity = Math.floor((entry.contentRect.height + 3) / 22);
+          if (next[key] !== capacity) {
+            next[key] = capacity;
+            changed = true;
+          }
+        }
+        return changed ? next : current;
+      });
+    });
+    monthEventListRefs.current.forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, [selectedDate, view]);
+
+  useLayoutEffect(() => {
+    if (!moreEventsDate) return;
+    const updatePosition = () => {
+      const anchor = moreEventsTriggerRef.current?.getBoundingClientRect();
+      const popover = moreEventsPopoverRef.current;
+      if (anchor && popover) setMoreEventsPosition(getPopoverPosition(anchor, popover));
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [moreEventsDate]);
+
+  useEffect(() => {
+    if (!moreEventsDate) return;
+    function closeOnOutsidePointer(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Node)
+        || moreEventsTriggerRef.current?.contains(target)
+        || moreEventsPopoverRef.current?.contains(target)) return;
+      setMoreEventsDate(null);
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setMoreEventsDate(null);
+      moreEventsTriggerRef.current?.focus();
+    }
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [moreEventsDate]);
+
+  useEffect(() => {
+    if (!readOnlyEvent) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setReadOnlyEvent(null);
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [readOnlyEvent]);
 
   useEffect(() => {
     function cancelGestureOnEscape(event: KeyboardEvent) {
@@ -541,6 +914,81 @@ function App() {
     return displayedEvents
       .filter((event) => event.startDate <= key && event.endDate >= key)
       .sort((left, right) => left.startTime.localeCompare(right.startTime));
+  }
+
+  function eventDateTimeLabel(event: CalendarEvent) {
+    const startDate = parseDateKey(event.startDate);
+    const endDate = parseDateKey(event.endDate);
+    const startLabel = eventDateFormatter.format(startDate);
+    const endLabel = eventDateFormatter.format(endDate);
+    if (event.allDay) {
+      return event.startDate === event.endDate
+        ? `${startLabel} · All day`
+        : `${startLabel} – ${endLabel} · All day`;
+    }
+    if (event.startDate === event.endDate) {
+      return `${startLabel} · ${formatTime(event.startTime)} – ${formatTime(event.endTime)}`;
+    }
+    return `${startLabel} ${formatTime(event.startTime)} – ${endLabel} ${formatTime(event.endTime)}`;
+  }
+
+  function renderMoreEventsPopover() {
+    if (!moreEventsDate) return null;
+    const dayEvents = eventsForDate(moreEventsDate);
+    return createPortal(
+      <div
+        className="more-events-popover"
+        data-theme={theme}
+        role="dialog"
+        aria-label={`Events for ${longDateFormatter.format(moreEventsDate)}`}
+        ref={moreEventsPopoverRef}
+        style={moreEventsPosition}
+      >
+        <div className="more-events-heading">
+          <strong>{longDateFormatter.format(moreEventsDate)}</strong>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label="Close day events"
+            onClick={() => {
+              setMoreEventsDate(null);
+              moreEventsTriggerRef.current?.focus();
+            }}
+          >
+            ×
+          </button>
+        </div>
+        <div className="more-events-list">
+          {dayEvents.map((event) => {
+            const readOnly = getCalendar(event.calendarId)?.readOnly ?? false;
+            return (
+              <button
+                className="more-event-item"
+                type="button"
+                key={event.id}
+                data-color={event.color}
+                aria-label={`${event.title}, ${eventDateTimeLabel(event)}${readOnly ? ", read-only" : ""}`}
+                onClick={() => {
+                  setMoreEventsDate(null);
+                  if (readOnly) {
+                    setReadOnlyEvent(event);
+                  } else {
+                    openEvent(event);
+                  }
+                }}
+              >
+                <span className="more-event-color" aria-hidden="true" />
+                <span className="more-event-copy">
+                  <strong>{event.title}</strong>
+                  <span>{eventDateTimeLabel(event)}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>,
+      document.body,
+    );
   }
 
   function beginGesture(
@@ -1154,6 +1602,10 @@ function App() {
                       } : null;
                     })
                     .filter((item): item is { displayEvent: CalendarEvent; sourceEvent: CalendarEvent } => item !== null);
+                  const eventDisplay = getMonthEventDisplayCount(
+                    dayEvents.length,
+                    monthEventCapacities[key] ?? 3,
+                  );
                   return (
                     <div
                       className={`month-cell ${date.getMonth() !== selectedDate.getMonth() ? "month-outside" : ""}`}
@@ -1168,8 +1620,16 @@ function App() {
                       >
                         {date.getDate()}
                       </button>
-                      <div className="month-events" style={{ marginTop: `${rows * 20}px` }}>
-                        {dayEvents.slice(0, 3).map((event) =>
+                      <div
+                        className="month-events"
+                        data-date={key}
+                        ref={(element) => {
+                          if (element) monthEventListRefs.current.set(key, element);
+                          else monthEventListRefs.current.delete(key);
+                        }}
+                        style={{ marginTop: `${rows * 20}px` }}
+                      >
+                        {dayEvents.slice(0, eventDisplay.visibleCount).map((event) =>
                           renderEventButton(
                             event.displayEvent,
                             "event-chip month-event",
@@ -1180,8 +1640,18 @@ function App() {
                             event.sourceEvent,
                           ),
                         )}
-                        {dayEvents.length > 3 && (
-                          <span className="more-events">+{dayEvents.length - 3} more</span>
+                        {eventDisplay.hiddenCount > 0 && (
+                          <button
+                            className="more-events"
+                            type="button"
+                            aria-label={`Show ${eventDisplay.hiddenCount} more events for ${longDateFormatter.format(date)}`}
+                            onClick={(event) => {
+                              moreEventsTriggerRef.current = event.currentTarget;
+                              setMoreEventsDate(date);
+                            }}
+                          >
+                            +{eventDisplay.hiddenCount} more
+                          </button>
                         )}
                       </div>
                     </div>
@@ -1316,6 +1786,8 @@ function App() {
         </footer>
       </main>
 
+      {renderMoreEventsPopover()}
+
       {draft && (
         <aside className="event-panel" aria-label={draft.id ? "Edit event" : "Create event"}>
           <form onSubmit={saveDraft}>
@@ -1359,30 +1831,33 @@ function App() {
                 </option>
               ))}
             </select>
-            <div className="field-row">
+            <div className="field-row date-field-row">
               <div>
                 <label className="field-label" htmlFor="event-start-date">Start date</label>
-                <input
+                <DatePickerField
                   id="event-start-date"
                   name="startDate"
-                  type="date"
                   value={draft.startDate}
-                  onChange={(event) => setDraft({
+                  label="Start date"
+                  theme={theme}
+                  onChange={(startDate) => setDraft({
                     ...draft,
-                    startDate: event.target.value,
-                    endDate: draft.endDate < event.target.value ? event.target.value : draft.endDate,
+                    startDate,
+                    endDate: dateFromInput(startDate) && draft.endDate < startDate ? startDate : draft.endDate,
                   })}
                   required
                 />
               </div>
               <div>
                 <label className="field-label" htmlFor="event-end-date">End date</label>
-                <input
+                <DatePickerField
                   id="event-end-date"
                   name="endDate"
-                  type="date"
                   value={draft.endDate}
-                  onChange={(event) => setDraft({ ...draft, endDate: event.target.value })}
+                  label="End date"
+                  theme={theme}
+                  minDate={dateFromInput(draft.startDate) ? draft.startDate : undefined}
+                  onChange={(endDate) => setDraft({ ...draft, endDate })}
                   required
                 />
               </div>
@@ -1479,6 +1954,49 @@ function App() {
               <button className="save-button" type="submit">{draft.id ? "Save changes" : "Save event"}</button>
             </div>
           </form>
+        </aside>
+      )}
+      {readOnlyEvent && (
+        <aside className="event-panel read-only-event-panel" role="dialog" aria-label="Event details">
+          <div className="dialog-heading">
+            <div>
+              <span className="eyebrow">EVENT DETAILS</span>
+              <h2>{readOnlyEvent.title}</h2>
+            </div>
+            <button className="icon-button close-dialog" type="button" onClick={() => setReadOnlyEvent(null)} aria-label="Close event details">×</button>
+          </div>
+          <dl className="event-details">
+            <div>
+              <dt>Date and time</dt>
+              <dd>{eventDateTimeLabel(readOnlyEvent)}</dd>
+            </div>
+            <div>
+              <dt>Calendar</dt>
+              <dd>{getCalendar(readOnlyEvent.calendarId)?.name ?? "Calendar"}</dd>
+            </div>
+            {readOnlyEvent.location && (
+              <div>
+                <dt>Location</dt>
+                <dd>{readOnlyEvent.location}</dd>
+              </div>
+            )}
+            {readOnlyEvent.link && (
+              <div>
+                <dt>Link</dt>
+                <dd><a href={readOnlyEvent.link} target="_blank" rel="noreferrer">{readOnlyEvent.link}</a></dd>
+              </div>
+            )}
+            {readOnlyEvent.notes && (
+              <div>
+                <dt>Notes</dt>
+                <dd>{readOnlyEvent.notes}</dd>
+              </div>
+            )}
+          </dl>
+          <div className="dialog-actions">
+            <span className="action-spacer" />
+            <button className="cancel-button" type="button" onClick={() => setReadOnlyEvent(null)}>Close</button>
+          </div>
         </aside>
       )}
       {groupDraft && (

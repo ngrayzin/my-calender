@@ -65,6 +65,15 @@ export function getMonthGrid(year, month) {
   });
 }
 
+export function getMonthEventDisplayCount(totalEvents, availableRows) {
+  const total = Math.max(0, Math.floor(totalEvents));
+  const rows = Math.max(0, Math.floor(availableRows));
+  if (total <= rows) return { visibleCount: total, hiddenCount: 0 };
+  if (rows === 0) return { visibleCount: 0, hiddenCount: total };
+  const visibleCount = rows - 1;
+  return { visibleCount, hiddenCount: total - visibleCount };
+}
+
 export function getWeekGrid(date) {
   const weekStart = new Date(date.getFullYear(), date.getMonth(), date.getDate() - date.getDay());
   return Array.from({ length: 7 }, (_, index) => {

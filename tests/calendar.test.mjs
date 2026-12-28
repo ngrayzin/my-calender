@@ -11,6 +11,7 @@ import {
   getEventRangeError,
   formatDateKey,
   getDateSegments,
+  getMonthEventDisplayCount,
   getMonthGrid,
   getWeekGrid,
   getTimedEventDurationMinutes,
@@ -406,6 +407,12 @@ test("creates a 42-day month grid that starts on Sunday", () => {
   assert.equal(dates[0].getDay(), 0);
   assert.equal(formatDateKey(dates[0]), "2026-11-29");
   assert.equal(formatDateKey(dates[2]), "2026-12-01");
+});
+
+test("counts month overflow after reserving a row for the more button", () => {
+  assert.deepEqual(getMonthEventDisplayCount(20, 3), { visibleCount: 2, hiddenCount: 18 });
+  assert.deepEqual(getMonthEventDisplayCount(3, 3), { visibleCount: 3, hiddenCount: 0 });
+  assert.deepEqual(getMonthEventDisplayCount(4, 0), { visibleCount: 0, hiddenCount: 4 });
 });
 
 test("creates a week grid starting on Sunday for the supplied local date", () => {

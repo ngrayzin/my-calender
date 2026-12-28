@@ -52,6 +52,7 @@ export interface EventDateSegment {
 export function formatDateKey(date: Date): string;
 export function parseDateKey(value: string): Date;
 export function getMonthGrid(year: number, month: number): Date[];
+export function getMonthEventDisplayCount(totalEvents: number, availableRows: number): { visibleCount: number; hiddenCount: number };
 export function getWeekGrid(date: Date): Date[];
 export function loadEvents(storage?: Storage): CalendarEvent[];
 export function saveEvents(events: CalendarEvent[], storage?: Storage): void;
