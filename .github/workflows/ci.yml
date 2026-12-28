@@ -5,8 +5,8 @@ on:
   pull_request:
 
 jobs:
-  project-structure:
-    name: Test calendar app
+  app:
+    name: Test and build calendar
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -15,11 +15,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify expected directories
-        run: |
-          test -d src
-          test -d tests
-          test -d .github/agents
-          test -d .github/workflows
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
       - name: Run tests
         run: npm test
+      - name: Build app
+        run: npm run build

@@ -6,6 +6,7 @@ import {
   deleteEvent,
   formatDateKey,
   getMonthGrid,
+  getWeekGrid,
   loadEvents,
   parseDateKey,
   saveEvents,
@@ -56,6 +57,15 @@ test("creates a 42-day month grid that starts on Sunday", () => {
   assert.equal(dates[0].getDay(), 0);
   assert.equal(formatDateKey(dates[0]), "2026-11-29");
   assert.equal(formatDateKey(dates[2]), "2026-12-01");
+});
+
+test("creates a week grid starting on Sunday for the supplied local date", () => {
+  const dates = getWeekGrid(new Date(2026, 11, 28, 12));
+
+  assert.equal(dates.length, 7);
+  assert.equal(formatDateKey(dates[0]), "2026-12-27");
+  assert.equal(formatDateKey(dates[1]), "2026-12-28");
+  assert.equal(formatDateKey(dates[6]), "2027-01-02");
 });
 
 test("parses local calendar dates and rejects impossible dates", () => {

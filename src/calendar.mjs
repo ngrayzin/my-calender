@@ -30,6 +30,15 @@ export function getMonthGrid(year, month) {
   });
 }
 
+export function getWeekGrid(date) {
+  const weekStart = new Date(date.getFullYear(), date.getMonth(), date.getDate() - date.getDay());
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(weekStart);
+    day.setDate(weekStart.getDate() + index);
+    return day;
+  });
+}
+
 function isValidEvent(event) {
   return event !== null
     && typeof event === "object"
