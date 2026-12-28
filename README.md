@@ -5,10 +5,20 @@ Events are saved in your browser's local storage; no account or backend is
 required.
 
 Create events from the week grid by clicking a time or dragging across a time
-range. Drag timed events to move them, or drag their lower edge to change their
-duration. Select an event to edit its title, date, time, all-day status, colour,
-and notes, or to delete it. Use the theme button in the toolbar to switch
-between light and dark mode.
+range. Events have a start and end date; timed events also have start and end
+times, while all-day ranges include both dates. Events can also include a
+location, an optional HTTP(S) link, and notes. Multi-day events appear as
+continuous bars in the month view and week all-day row. Drag timed events to
+move them, or drag their lower edge to change their end time. Select an event
+to edit its details or delete it. Existing saved events are migrated when the
+calendar loads. In Week view, use Show weekends to hide or restore the Saturday
+and Sunday columns. Use the theme button in the toolbar to switch between light
+and dark mode.
+
+Calendar groups and calendars are saved locally. Create, rename, recolour, show,
+or hide groups; deleting a group asks for confirmation and removes its events.
+The read-only Singapore Holidays calendar is included by default with 2027
+public holidays.
 
 ## Run locally
 

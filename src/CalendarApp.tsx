@@ -1,44 +1,85 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   EVENT_COLORS,
   deleteEvent,
   formatDateKey,
+  getEventLinkError,
+  getEventRangeError,
+  getDateSegments,
   getMonthGrid,
   getWeekGrid,
+  getTimedEventDurationMinutes,
+  getTimedEventSegment,
+  isLongTimedEvent,
+  loadCalendarGroups,
   loadEvents,
+  loadShowWeekends,
   loadTheme,
   layoutTimedEvents,
+  moveTimedEvent,
   parseDateKey,
+  resizeAllDayEvent,
+  resizeTimedEvent,
+  saveCalendarGroups,
   saveEvents,
+  saveShowWeekends,
   saveTheme,
+  shiftEventDates,
   upsertEvent,
   type CalendarEvent,
+  type CalendarGroup,
   type CalendarTheme,
   type EventColor,
 } from "./calendar.mjs";
+import { SINGAPORE_HOLIDAY_EVENTS } from "./singaporeHolidays.mjs";
 
 type ViewMode = "week" | "month";
 
 interface EventDraft {
   id?: string;
   title: string;
-  date: string;
-  time: string;
+  startDate: string;
+  endDate: string;
+  startTime: string;
+  endTime: string;
   allDay: boolean;
-  duration: number;
+  calendarId: string;
   color: EventColor;
+  location: string;
+  link: string;
   notes: string;
+}
+
+interface GroupDraft {
+  id?: string;
+  name: string;
+  color: EventColor;
+}
+
+interface CalendarDraft {
+  groupId: string;
+  name: string;
 }
 
 interface EventGesture {
   kind: "create" | "move" | "resize";
   pointerId: number;
   originDate: string;
+  originPointerDate: string;
   originStart: number;
-  originDuration: number;
+  pointerOffset: number;
+  topRow: boolean;
   initialX: number;
   initialY: number;
+  captureTarget: HTMLElement;
   event?: CalendarEvent;
+}
+
+interface GesturePreview {
+  event: CalendarEvent;
+  pointerX: number;
+  pointerY: number;
+  durationMinutes: number;
 }
 
 const hourFormatter = new Intl.DateTimeFormat(undefined, { hour: "numeric" });
@@ -52,6 +93,7 @@ const longDateFormatter = new Intl.DateTimeFormat(undefined, {
 });
 const monthFormatter = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 const monthDayFormatter = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const eventDateFormatter = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 function shiftDate(date: Date, amount: number) {
@@ -76,8 +118,29 @@ function minuteFromTime(value: string) {
   return hour * 60 + minute;
 }
 
-function snapMinute(minutes: number) {
-  return Math.max(0, Math.min(1425, Math.round(minutes / 15) * 15));
+function dateTimeAfterMinutes(date: string, time: string, duration: number) {
+  const endMinute = minuteFromTime(time) + duration;
+  const endDate = parseDateKey(date);
+  endDate.setDate(endDate.getDate() + Math.floor(endMinute / 1440));
+  return {
+    endDate: formatDateKey(endDate),
+    endTime: timeFromMinutes(endMinute % 1440),
+  };
+}
+
+function dayDifference(from: string, to: string) {
+  const [fromYear, fromMonth, fromDay] = from.split("-").map(Number);
+  const [toYear, toMonth, toDay] = to.split("-").map(Number);
+  return (Date.UTC(toYear, toMonth - 1, toDay) - Date.UTC(fromYear, fromMonth - 1, fromDay)) / 86_400_000;
+}
+
+function formatDuration(minutes: number) {
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const remainingMinutes = minutes % 60;
+  if (days) return `${days}d ${hours}h`;
+  if (hours) return remainingMinutes ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
+  return `${remainingMinutes}m`;
 }
 
 function clamp(value: number, minimum: number, maximum: number) {
@@ -120,8 +183,14 @@ function App() {
   const [view, setView] = useState<ViewMode>("week");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [theme, setTheme] = useState<CalendarTheme>("light");
+  const [showWeekends, setShowWeekends] = useState(true);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [gesturePreview, setGesturePreview] = useState<GesturePreview | null>(null);
+  const [calendarGroups, setCalendarGroups] = useState<CalendarGroup[]>([]);
   const [draft, setDraft] = useState<EventDraft | null>(null);
+  const [groupDraft, setGroupDraft] = useState<GroupDraft | null>(null);
+  const [calendarDraft, setCalendarDraft] = useState<CalendarDraft | null>(null);
+  const [groupToDelete, setGroupToDelete] = useState<CalendarGroup | null>(null);
   const [storageError, setStorageError] = useState("");
   const [themeError, setThemeError] = useState("");
   const [formError, setFormError] = useState("");
@@ -133,6 +202,10 @@ function App() {
 
   const todayKey = formatDateKey(now);
   const weekDays = useMemo(() => getWeekGrid(selectedDate), [selectedDate]);
+  const visibleWeekDays = useMemo(
+    () => showWeekends ? weekDays : weekDays.filter((date) => date.getDay() !== 0 && date.getDay() !== 6),
+    [showWeekends, weekDays],
+  );
   const miniDays = useMemo(
     () => getMonthGrid(miniMonth.getFullYear(), miniMonth.getMonth()),
     [miniMonth],
@@ -140,6 +213,31 @@ function App() {
   const weekdays = useMemo(
     () => Array.from({ length: 7 }, (_, index) => weekdayFormatter.format(new Date(2024, 0, 7 + index))),
     [],
+  );
+  const calendars = useMemo(
+    () => calendarGroups.flatMap((group) => group.calendars),
+    [calendarGroups],
+  );
+  const writableCalendars = useMemo(
+    () => calendars.filter((calendar) => !calendar.readOnly),
+    [calendars],
+  );
+  const visibleCalendarIds = useMemo(
+    () => new Set(calendarGroups.flatMap((group) =>
+      group.visible ? group.calendars.filter((calendar) => calendar.visible).map((calendar) => calendar.id) : [],
+    )),
+    [calendarGroups],
+  );
+  const visibleEvents = useMemo(
+    () => [...events, ...SINGAPORE_HOLIDAY_EVENTS]
+      .filter((event) => visibleCalendarIds.has(event.calendarId)),
+    [events, visibleCalendarIds],
+  );
+  const displayedEvents = useMemo(
+    () => gesturePreview
+      ? visibleEvents.map((event) => event.id === gesturePreview.event.id ? gesturePreview.event : event)
+      : visibleEvents,
+    [gesturePreview, visibleEvents],
   );
   const title = view === "week" ? getWeekTitle(weekDays) : monthFormatter.format(selectedDate);
 
@@ -150,15 +248,43 @@ function App() {
       setStorageError(`Saved events could not be loaded. ${error instanceof Error ? error.message : String(error)}`);
     }
     try {
+      setCalendarGroups(loadCalendarGroups());
+    } catch (error) {
+      setStorageError(`Calendar groups could not be loaded. ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
       setTheme(loadTheme());
     } catch (error) {
       setThemeError(`Your saved theme could not be loaded. ${error instanceof Error ? error.message : String(error)}`);
+    }
+    try {
+      setShowWeekends(loadShowWeekends());
+    } catch (error) {
+      setStorageError(`Weekend visibility could not be loaded. ${error instanceof Error ? error.message : String(error)}`);
     }
   }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    function cancelGestureOnEscape(event: KeyboardEvent) {
+      const gesture = gestureRef.current;
+      if (event.key !== "Escape" || !gesture) return;
+      event.preventDefault();
+      gestureRef.current = null;
+      setGesturePreview(null);
+      suppressClickRef.current = true;
+      window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+      if (gesture.captureTarget.hasPointerCapture(gesture.pointerId)) {
+        gesture.captureTarget.releasePointerCapture(gesture.pointerId);
+      }
+    }
+
+    window.addEventListener("keydown", cancelGestureOnEscape);
+    return () => window.removeEventListener("keydown", cancelGestureOnEscape);
   }, []);
 
   useEffect(() => {
@@ -190,20 +316,37 @@ function App() {
 
   function openNewEvent(date = selectedDate, time = "09:00") {
     setFormError("");
+    setGroupDraft(null);
+    setCalendarDraft(null);
+    setGroupToDelete(null);
+    const startDate = formatDateKey(date);
+    const activeCalendar = calendarGroups
+      .filter((group) => group.visible)
+      .flatMap((group) => group.calendars)
+      .find((calendar) => calendar.visible && !calendar.readOnly)
+      ?? writableCalendars[0];
     setDraft({
       title: "",
-      date: formatDateKey(date),
-      time,
+      startDate,
+      ...dateTimeAfterMinutes(startDate, time, 60),
+      startTime: time,
       allDay: false,
-      duration: 60,
-      color: "sage",
+      calendarId: activeCalendar?.id ?? "personal",
+      color: activeCalendar?.color ?? "sage",
+      location: "",
+      link: "",
       notes: "",
     });
   }
 
   function openEvent(event: CalendarEvent) {
+    if (getCalendar(event.calendarId)?.readOnly) return;
     setFormError("");
     setDraft({ ...event });
+  }
+
+  function getCalendar(calendarId: string) {
+    return calendars.find((calendar) => calendar.id === calendarId);
   }
 
   function persist(nextEvents: CalendarEvent[]) {
@@ -218,20 +361,142 @@ function App() {
     }
   }
 
+  function persistCalendarGroups(nextGroups: CalendarGroup[]) {
+    try {
+      saveCalendarGroups(nextGroups);
+      setCalendarGroups(nextGroups);
+      setStorageError("");
+      return true;
+    } catch (error) {
+      setStorageError(`Calendar changes could not be saved. ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  }
+
+  function saveGroupDraft(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!groupDraft || !groupDraft.name.trim()) return;
+    const nextGroups = groupDraft.id
+      ? calendarGroups.map((group) => group.id === groupDraft.id
+        ? {
+          ...group,
+          name: groupDraft.name.trim(),
+          color: groupDraft.color,
+          calendars: group.calendars.map((calendar) => ({ ...calendar, color: groupDraft.color })),
+        }
+        : group)
+      : [...calendarGroups, {
+        id: crypto.randomUUID(),
+        name: groupDraft.name.trim(),
+        color: groupDraft.color,
+        visible: true,
+        readOnly: false,
+        calendars: [{
+          id: crypto.randomUUID(),
+          name: `${groupDraft.name.trim()} calendar`,
+          color: groupDraft.color,
+          visible: true,
+          readOnly: false,
+        }],
+      }];
+    if (persistCalendarGroups(nextGroups)) setGroupDraft(null);
+  }
+
+  function saveCalendarDraft(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!calendarDraft || !calendarDraft.name.trim()) return;
+    const group = calendarGroups.find((item) => item.id === calendarDraft.groupId);
+    if (!group || group.readOnly) return;
+    const nextGroups = calendarGroups.map((item) => item.id === group.id
+      ? {
+        ...item,
+        calendars: [...item.calendars, {
+          id: crypto.randomUUID(),
+          name: calendarDraft.name.trim(),
+          color: group.color,
+          visible: true,
+          readOnly: false,
+        }],
+      }
+      : item);
+    if (persistCalendarGroups(nextGroups)) setCalendarDraft(null);
+  }
+
+  function toggleGroupVisibility(groupId: string, visible: boolean) {
+    persistCalendarGroups(calendarGroups.map((group) => group.id === groupId ? { ...group, visible } : group));
+  }
+
+  function toggleCalendarVisibility(groupId: string, calendarId: string, visible: boolean) {
+    persistCalendarGroups(calendarGroups.map((group) => group.id === groupId
+      ? {
+        ...group,
+        calendars: group.calendars.map((calendar) => calendar.id === calendarId
+          ? { ...calendar, visible }
+          : calendar),
+      }
+      : group));
+  }
+
+  function removeGroup() {
+    if (!groupToDelete || groupToDelete.readOnly) return;
+    const calendarIds = new Set(groupToDelete.calendars.map((calendar) => calendar.id));
+    if (!writableCalendars.some((calendar) => !calendarIds.has(calendar.id))) {
+      setStorageError("Keep at least one editable calendar before deleting this group.");
+      return;
+    }
+    const nextEvents = events.filter((event) => !calendarIds.has(event.calendarId));
+    const nextGroups = calendarGroups.filter((group) => group.id !== groupToDelete.id);
+    try {
+      saveEvents(nextEvents);
+      saveCalendarGroups(nextGroups);
+      setEvents(nextEvents);
+      setCalendarGroups(nextGroups);
+      setStorageError("");
+      setGroupToDelete(null);
+    } catch (error) {
+      try {
+        saveEvents(events);
+        saveCalendarGroups(calendarGroups);
+      } catch (rollbackError) {
+        setStorageError(`Calendar deletion failed. ${error instanceof Error ? error.message : String(error)} The previous data could not be fully restored: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+        return;
+      }
+      setStorageError(`Calendar deletion failed. ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   function saveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft) return;
     const savedEvent: CalendarEvent = {
       id: draft.id ?? crypto.randomUUID(),
       title: draft.title.trim(),
-      date: draft.date,
-      time: draft.allDay ? "" : draft.time,
+      startDate: draft.startDate,
+      endDate: draft.endDate,
+      startTime: draft.allDay ? "" : draft.startTime,
+      endTime: draft.allDay ? "" : draft.endTime,
       allDay: draft.allDay,
-      duration: draft.allDay ? 1440 : Number(draft.duration),
+      calendarId: draft.calendarId,
       color: draft.color,
+      location: draft.location.trim(),
+      link: draft.link.trim(),
       notes: draft.notes.trim(),
     };
+    const linkError = getEventLinkError(savedEvent.link);
+    if (linkError) {
+      setFormError(linkError);
+      return;
+    }
+    const rangeError = getEventRangeError(savedEvent);
+    if (rangeError) {
+      setFormError(rangeError);
+      return;
+    }
     let nextEvents: CalendarEvent[];
+    if (!writableCalendars.some((calendar) => calendar.id === savedEvent.calendarId)) {
+      setFormError("Choose a calendar that can be edited.");
+      return;
+    }
     try {
       nextEvents = upsertEvent(events, savedEvent);
     } catch (error) {
@@ -239,7 +504,7 @@ function App() {
       return;
     }
     if (persist(nextEvents)) {
-      const date = parseDateKey(savedEvent.date);
+      const date = parseDateKey(savedEvent.startDate);
       setSelectedDate(date);
       setMiniMonth(new Date(date.getFullYear(), date.getMonth(), 1));
       setDraft(null);
@@ -247,7 +512,7 @@ function App() {
   }
 
   function removeDraftEvent() {
-    if (!draft?.id) return;
+    if (!draft?.id || getCalendar(draft.calendarId)?.readOnly) return;
     if (persist(deleteEvent(events, draft.id))) setDraft(null);
   }
 
@@ -261,11 +526,21 @@ function App() {
     }
   }
 
+  function changeWeekendVisibility(visible: boolean) {
+    setShowWeekends(visible);
+    try {
+      saveShowWeekends(visible);
+      setStorageError("");
+    } catch (error) {
+      setStorageError(`Weekend visibility could not be saved. ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   function eventsForDate(date: Date) {
     const key = formatDateKey(date);
-    return events
-      .filter((event) => event.date === key)
-      .sort((left, right) => left.time.localeCompare(right.time));
+    return displayedEvents
+      .filter((event) => event.startDate <= key && event.endDate >= key)
+      .sort((left, right) => left.startTime.localeCompare(right.startTime));
   }
 
   function beginGesture(
@@ -278,19 +553,102 @@ function App() {
     pointer.preventDefault();
     pointer.stopPropagation();
     pointer.currentTarget.setPointerCapture(pointer.pointerId);
-    const originDate = formatDateKey(date);
+    const originPointerDate = formatDateKey(date);
+    const originDate = event?.startDate ?? originPointerDate;
+    const grid = timelineRef.current?.querySelector<HTMLElement>(".schedule-grid");
+    const originPointerMinute = grid ? minuteAtPointer(pointer.clientY, grid) : 0;
+    const originStart = event
+      ? (event.allDay ? 0 : minuteFromTime(event.startTime))
+      : originPointerMinute;
+    const topRow = event ? event.allDay || isLongTimedEvent(event) : false;
     gestureRef.current = {
       kind,
       pointerId: pointer.pointerId,
       originDate,
-      originStart: event
-        ? (event.allDay ? 0 : minuteFromTime(event.time))
-        : snapMinute(pointer.clientY - pointer.currentTarget.getBoundingClientRect().top),
-      originDuration: event?.duration ?? 60,
+      originPointerDate,
+      originStart,
+      pointerOffset: dayDifference(originDate, originPointerDate) * 1440
+        + originPointerMinute - originStart,
+      topRow,
       initialX: pointer.clientX,
       initialY: pointer.clientY,
+      captureTarget: pointer.currentTarget,
       event,
     };
+  }
+
+  function minuteAtPointer(clientY: number, grid: HTMLElement) {
+    return clamp(Math.round((clientY - grid.getBoundingClientRect().top) / 15) * 15, 0, 1425);
+  }
+
+  function autoScrollAtPointer(pointer: ReactPointerEvent<HTMLDivElement>) {
+    const scroll = timelineRef.current;
+    if (!scroll) return;
+    const bounds = scroll.getBoundingClientRect();
+    const edgeSize = 42;
+    if (pointer.clientY < bounds.top + edgeSize) {
+      scroll.scrollTop -= 18;
+    } else if (pointer.clientY > bounds.bottom - edgeSize) {
+      scroll.scrollTop += 18;
+    }
+    if (pointer.clientX < bounds.left + edgeSize) {
+      scroll.scrollLeft -= 18;
+    } else if (pointer.clientX > bounds.right - edgeSize) {
+      scroll.scrollLeft += 18;
+    }
+  }
+
+  function getGestureEvent(gesture: EventGesture, pointer: ReactPointerEvent<HTMLDivElement>, grid: HTMLElement) {
+    if (!gesture.event) return null;
+    const event = gesture.event;
+    const targetDate = dateAtPointer(pointer.clientX, grid);
+    const targetMinute = minuteAtPointer(pointer.clientY, grid);
+
+    if (gesture.kind === "move") {
+      if (event.allDay || gesture.topRow) {
+        const dayShift = dayDifference(gesture.originPointerDate, targetDate);
+        return shiftEventDates(event, dayShift);
+      }
+
+      const absoluteStart = dayDifference(gesture.originPointerDate, targetDate) * 1440
+        + targetMinute - gesture.pointerOffset;
+      const snappedStart = Math.round(absoluteStart / 15) * 15;
+      const startDayShift = Math.floor(snappedStart / 1440);
+      const startDate = formatDateKey(shiftDate(parseDateKey(gesture.originPointerDate), startDayShift));
+      const startTime = timeFromMinutes(snappedStart - startDayShift * 1440);
+      return moveTimedEvent(event, startDate, startTime);
+    }
+
+    if (event.allDay) {
+      return resizeAllDayEvent(event, targetDate);
+    }
+
+    if (gesture.topRow) {
+      return resizeTimedEvent(event, targetDate, event.endTime);
+    }
+
+    return resizeTimedEvent(event, targetDate, timeFromMinutes(targetMinute));
+  }
+
+  function handleGestureMove(pointer: ReactPointerEvent<HTMLDivElement>) {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== pointer.pointerId || !gesture.event) return;
+    const moved = Math.abs(pointer.clientX - gesture.initialX) > 5
+      || Math.abs(pointer.clientY - gesture.initialY) > 5;
+    if (!moved) return;
+    autoScrollAtPointer(pointer);
+    const grid = pointer.currentTarget.querySelector<HTMLElement>(".schedule-grid");
+    if (!grid) return;
+    const event = getGestureEvent(gesture, pointer, grid);
+    if (!event) return;
+    setGesturePreview({
+      event,
+      pointerX: pointer.clientX,
+      pointerY: pointer.clientY,
+      durationMinutes: event.allDay
+        ? (dayDifference(event.startDate, event.endDate) + 1) * 1440
+        : getTimedEventDurationMinutes(event),
+    });
   }
 
   function handleGestureEnd(pointer: ReactPointerEvent<HTMLDivElement>) {
@@ -299,13 +657,15 @@ function App() {
     gestureRef.current = null;
     const moved = Math.abs(pointer.clientX - gesture.initialX) > 5 || Math.abs(pointer.clientY - gesture.initialY) > 5;
     const grid = pointer.currentTarget.querySelector<HTMLElement>(".schedule-grid");
-    if (!grid) return;
-    const gridRect = grid.getBoundingClientRect();
-    const minute = snapMinute(pointer.clientY - gridRect.top);
+    if (!grid) {
+      setGesturePreview(null);
+      return;
+    }
     suppressClickRef.current = true;
     window.setTimeout(() => { suppressClickRef.current = false; }, 0);
 
     if (gesture.kind === "create") {
+      const minute = minuteAtPointer(pointer.clientY, grid);
       const start = moved ? Math.min(gesture.originStart, minute) : gesture.originStart;
       const end = moved ? Math.max(gesture.originStart, minute) : start;
       const duration = moved
@@ -313,33 +673,34 @@ function App() {
         : Math.min(60, 1440 - start);
       const date = parseDateKey(gesture.originDate);
       openNewEvent(date, timeFromMinutes(start));
-      setDraft((current) => current ? { ...current, duration } : current);
+      setDraft((current) => current
+        ? { ...current, ...dateTimeAfterMinutes(current.startDate, current.startTime, duration) }
+        : current);
       return;
     }
-    if (!gesture.event) return;
+    if (!gesture.event) {
+      setGesturePreview(null);
+      return;
+    }
     if (!moved) {
+      setGesturePreview(null);
       openEvent(gesture.event);
       return;
     }
 
-    const delta = Math.round((pointer.clientY - gesture.initialY) / 15) * 15;
-    const targetDate = gesture.kind === "move"
-      ? dateAtPointer(pointer.clientX, grid)
-      : gesture.originDate;
-    const nextStart = gesture.kind === "move"
-      ? clamp(gesture.originStart + delta, 0, 1440 - gesture.originDuration)
-      : gesture.originStart;
-    const nextDuration = gesture.kind === "resize"
-      ? clamp(Math.round((gesture.originDuration + delta) / 15) * 15, 15, 1440 - nextStart)
-      : gesture.originDuration;
-    const movedEvent: CalendarEvent = {
-      ...gesture.event,
-      date: targetDate,
-      time: gesture.event.allDay ? "" : timeFromMinutes(snapMinute(nextStart)),
-      duration: gesture.event.allDay ? 1440 : nextDuration,
-    };
-    const nextEvents = upsertEvent(events, movedEvent);
-    persist(nextEvents);
+    const updatedEvent = getGestureEvent(gesture, pointer, grid);
+    setGesturePreview(null);
+    if (!updatedEvent) return;
+    const rangeError = getEventRangeError(updatedEvent);
+    if (rangeError) {
+      setStorageError(`The event was not moved. ${rangeError}`);
+      return;
+    }
+    try {
+      persist(upsertEvent(events, updatedEvent));
+    } catch (error) {
+      setStorageError(`The event was not moved. ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   function dateAtPointer(clientX: number, grid: HTMLElement) {
@@ -347,36 +708,175 @@ function App() {
     const timeAxis = grid.querySelector<HTMLElement>(".time-axis");
     if (!timeAxis) throw new Error("The week grid is missing its time axis.");
     const dayStart = timeAxis.getBoundingClientRect().right;
-    const dayWidth = (rect.right - dayStart) / 7;
-    const dayIndex = clamp(Math.floor((clientX - dayStart) / dayWidth), 0, 6);
-    return formatDateKey(weekDays[dayIndex]);
+    const dayWidth = (rect.right - dayStart) / visibleWeekDays.length;
+    const dayIndex = clamp(Math.floor((clientX - dayStart) / dayWidth), 0, visibleWeekDays.length - 1);
+    return formatDateKey(visibleWeekDays[dayIndex]);
   }
 
-  function renderEventButton(event: CalendarEvent, className: string, date: Date, draggable = false) {
+  function renderEventButton(
+    event: CalendarEvent,
+    className: string,
+    date: Date,
+    draggable = false,
+    style?: CSSProperties,
+    timeLabel?: string,
+    sourceEvent: CalendarEvent = event,
+    rangeSegmentEnds = true,
+  ) {
+    const readOnly = getCalendar(sourceEvent.calendarId)?.readOnly ?? false;
+    const isPreview = gesturePreview?.event.id === sourceEvent.id;
+    const canDrag = draggable && !readOnly && !isPreview;
+    const rangeEvent = sourceEvent.allDay || isLongTimedEvent(sourceEvent);
+    const canResize = canDrag
+      && (rangeEvent ? rangeSegmentEnds : formatDateKey(date) === sourceEvent.endDate);
+    const resolvedClassName = `${className}${isPreview ? " is-gesture-preview" : ""}`;
     return (
       <button
-        className={className}
-        key={event.id}
+        className={resolvedClassName}
+        key={sourceEvent.id}
         type="button"
-        data-color={event.color}
+        data-color={sourceEvent.color}
+        style={style}
+        disabled={readOnly}
         onClick={() => {
-          if (suppressClickRef.current) return;
-          openEvent(event);
+          if (suppressClickRef.current || readOnly || isPreview) return;
+          openEvent(sourceEvent);
         }}
-        onPointerDown={draggable ? (pointer) => beginGesture(pointer, "move", date, event) : undefined}
-        aria-label={`Edit ${event.title}${event.allDay ? ", all day" : ` at ${formatTime(event.time)} for ${event.duration} minutes`}`}
+        onPointerDown={canDrag ? (pointer) => beginGesture(pointer, "move", date, sourceEvent) : undefined}
+        aria-label={`${readOnly ? "Read-only" : "Edit"} ${sourceEvent.title}${sourceEvent.allDay ? ", all day" : ` from ${formatTime(sourceEvent.startTime)} to ${formatTime(sourceEvent.endTime)}`}`}
       >
-        {!event.allDay && <span className="event-chip-time">{formatTime(event.time)}</span>}
-        <span className="event-chip-title">{event.title}</span>
-        {draggable && !event.allDay && (
-          <span
-            className="event-resize-handle"
-            role="presentation"
-            onPointerDown={(pointer) => beginGesture(pointer, "resize", date, event)}
-            aria-hidden="true"
-          />
+        {!sourceEvent.allDay && (
+          <span className="event-chip-time">
+            {timeLabel ?? formatTime(event.startTime)}
+          </span>
         )}
+        <span className="event-chip-title">{sourceEvent.title}</span>
+        {canResize && (rangeEvent
+          ? (
+            <span
+              className="event-range-resize-handle"
+              role="presentation"
+              onPointerDown={(pointer) => beginGesture(pointer, "resize", date, sourceEvent)}
+              aria-hidden="true"
+            />
+          )
+          : (
+            <span
+              className="event-resize-handle"
+              role="presentation"
+              onPointerDown={(pointer) => beginGesture(pointer, "resize", date, sourceEvent)}
+              aria-hidden="true"
+            />
+          ))}
       </button>
+    );
+  }
+
+  function renderCalendarGroups() {
+    return (
+      <section className="calendar-groups" aria-label="Calendar groups">
+        <div className="calendar-groups-heading">
+          <span className="sidebar-section-title">Calendars</span>
+          <button
+            className="icon-button calendar-add-button"
+            type="button"
+            aria-label="Create calendar group"
+            title="Create calendar group"
+            onClick={() => {
+              setDraft(null);
+              setCalendarDraft(null);
+              setGroupToDelete(null);
+              setFormError("");
+              setGroupDraft({ name: "", color: "sage" });
+            }}
+          >
+            +
+          </button>
+        </div>
+        {calendarGroups.map((group) => {
+          const groupCalendarIds = new Set(group.calendars.map((calendar) => calendar.id));
+          const hasWritableCalendarOutsideGroup = writableCalendars.some((calendar) => !groupCalendarIds.has(calendar.id));
+          return (
+            <div className="calendar-group" key={group.id}>
+              <div className="calendar-group-heading">
+                <label className="calendar-group-toggle">
+                  <input
+                    type="checkbox"
+                    checked={group.visible}
+                    onChange={(event) => toggleGroupVisibility(group.id, event.target.checked)}
+                    aria-label={`Show ${group.name}`}
+                  />
+                  <span className={`calendar-color-dot color-${group.color}`} />
+                  <span className="calendar-group-name">{group.name}</span>
+                </label>
+                {!group.readOnly && (
+                  <span className="calendar-group-actions">
+                    <button
+                      className="icon-button calendar-action-button"
+                      type="button"
+                      aria-label={`Edit ${group.name}`}
+                      onClick={() => {
+                        setDraft(null);
+                        setCalendarDraft(null);
+                        setGroupToDelete(null);
+                        setFormError("");
+                        setGroupDraft({ id: group.id, name: group.name, color: group.color });
+                      }}
+                    >
+                      ⋯
+                    </button>
+                    <button
+                      className="icon-button calendar-action-button"
+                      type="button"
+                      aria-label={`Delete ${group.name}`}
+                      disabled={!hasWritableCalendarOutsideGroup}
+                      title={hasWritableCalendarOutsideGroup ? "Delete group" : "Keep at least one editable calendar"}
+                      onClick={() => {
+                        setDraft(null);
+                        setGroupDraft(null);
+                        setCalendarDraft(null);
+                        setGroupToDelete(group);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                )}
+              </div>
+              <div className="calendar-group-calendars">
+                {group.calendars.map((calendar) => (
+                  <label className="calendar-item" key={calendar.id}>
+                    <input
+                      type="checkbox"
+                      checked={calendar.visible}
+                      onChange={(event) => toggleCalendarVisibility(group.id, calendar.id, event.target.checked)}
+                      aria-label={`Show ${calendar.name}`}
+                    />
+                    <span className={`calendar-color-dot color-${calendar.color}`} />
+                    <span className="calendar-item-name">{calendar.name}</span>
+                    {calendar.readOnly && <span className="calendar-read-only">Read-only</span>}
+                  </label>
+                ))}
+                {!group.readOnly && (
+                  <button
+                    className="calendar-add-link"
+                    type="button"
+                    onClick={() => {
+                      setDraft(null);
+                      setGroupDraft(null);
+                      setGroupToDelete(null);
+                      setFormError("");
+                      setCalendarDraft({ groupId: group.id, name: "" });
+                    }}
+                  >
+                    + Add calendar
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </section>
     );
   }
 
@@ -432,8 +932,32 @@ function App() {
   }
 
   function renderWeekView() {
+    const allDayEvents = displayedEvents.filter((event) => event.allDay || isLongTimedEvent(event));
+    const visibleDayColumns = new Map(visibleWeekDays.map((date, index) => [formatDateKey(date), index]));
+    const occupiedColumns: number[][] = [];
+    const allDaySegments = getDateSegments(allDayEvents, weekDays).flatMap((segment) => {
+      const columns = weekDays
+        .slice(segment.startColumn, segment.endColumn + 1)
+        .map((date) => visibleDayColumns.get(formatDateKey(date)))
+        .filter((column): column is number => column !== undefined);
+      if (columns.length === 0) return [];
+      const startColumn = columns[0];
+      const endColumn = columns[columns.length - 1];
+      let row = 0;
+      while (occupiedColumns[row]?.some((column) => column >= startColumn && column <= endColumn)) row += 1;
+      if (!occupiedColumns[row]) occupiedColumns[row] = [];
+      for (let column = startColumn; column <= endColumn; column += 1) {
+        occupiedColumns[row].push(column);
+      }
+      return [{ ...segment, startColumn, endColumn, row }];
+    });
+    const allDayRows = Math.max(1, ...allDaySegments.map((segment) => segment.row + 1));
     return (
-      <div className="week-view" onPointerUp={handleGestureEnd}>
+      <div
+        className={`week-view ${showWeekends ? "" : "weekdays-only"}`}
+        onPointerMove={handleGestureMove}
+        onPointerUp={handleGestureEnd}
+      >
         <div
           className="week-header"
           ref={weekHeaderRef}
@@ -442,9 +966,8 @@ function App() {
           }}
         >
           <div className="week-gutter" />
-          {weekDays.map((date) => {
+          {visibleWeekDays.map((date) => {
             const key = formatDateKey(date);
-            const dayEvents = eventsForDate(date).filter((event) => event.allDay);
             return (
               <div className="week-day-heading" key={key}>
                 <span className="week-day-name">{weekdayFormatter.format(date)}</span>
@@ -457,12 +980,39 @@ function App() {
                 >
                   {date.getDate()}
                 </button>
-                <div className="all-day-events">
-                  {dayEvents.map((event) => renderEventButton(event, "event-chip all-day-chip", date, true))}
-                </div>
               </div>
             );
           })}
+          <div
+            className="week-gutter week-all-day-gutter"
+            style={{ gridRow: 2 }}
+          />
+          <div
+            className="week-all-day-grid"
+            style={{ gridTemplateRows: `repeat(${allDayRows}, 22px)` }}
+            aria-label="All-day and multi-day events"
+          >
+            {allDaySegments.map((segment) => renderEventButton(
+              segment.event,
+              [
+                "event-chip",
+                "all-day-chip",
+                segment.continuesBefore ? "continues-before" : "",
+                segment.continuesAfter ? "continues-after" : "",
+              ].filter(Boolean).join(" "),
+              visibleWeekDays[segment.startColumn],
+              true,
+              {
+                gridColumn: `${segment.startColumn + 1} / ${segment.endColumn + 2}`,
+                gridRow: segment.row + 1,
+              },
+              segment.event.allDay
+                ? undefined
+                : `${formatTime(segment.event.startTime)} – ${formatTime(segment.event.endTime)}`,
+              segment.event,
+              !segment.continuesAfter,
+            ))}
+          </div>
         </div>
         <div
           className="schedule-scroll"
@@ -480,9 +1030,20 @@ function App() {
                 </div>
               ))}
             </div>
-            {weekDays.map((date) => {
+            {visibleWeekDays.map((date) => {
               const key = formatDateKey(date);
-              const dayEvents = eventsForDate(date).filter((event) => !event.allDay);
+              const dayEvents = eventsForDate(date)
+                .filter((event) => !event.allDay && !isLongTimedEvent(event))
+                .map((event) => {
+                  const segment = getTimedEventSegment(event, key);
+                  if (!segment) return null;
+                  return {
+                    ...event,
+                    startTime: timeFromMinutes(segment.startMinute),
+                    endTime: timeFromMinutes(segment.endMinute),
+                  };
+                })
+                .filter((event): event is CalendarEvent => event !== null);
               const currentMinutes = now.getHours() * 60 + now.getMinutes();
               return (
                 <div
@@ -503,19 +1064,30 @@ function App() {
                     <div className="hour-line" key={hour} style={{ top: `${hour * 60}px` }} />
                   ))}
                   {layoutTimedEvents(dayEvents).map(({ event, column, columns }) => {
-                    const [hour, minute] = event.time.split(":").map(Number);
+                    const sourceEvent = eventsForDate(date).find((item) => item.id === event.id);
+                    if (!sourceEvent) return null;
+                    const [hour, minute] = event.startTime.split(":").map(Number);
+                    const duration = minuteFromTime(event.endTime) - minuteFromTime(event.startTime);
                     return (
                       <div
                         className="timed-event-position"
                         key={event.id}
                         style={{
                           top: `${hour * 60 + minute}px`,
-                          height: `${event.duration}px`,
+                          height: `${duration}px`,
                           left: `${column * 100 / columns}%`,
                           width: `${100 / columns}%`,
                         }}
                       >
-                        {renderEventButton(event, "event-chip timed-event", date, true)}
+                        {renderEventButton(
+                          event,
+                          "event-chip timed-event",
+                          date,
+                          true,
+                          undefined,
+                          formatTime(event.startTime),
+                          sourceEvent,
+                        )}
                       </div>
                     );
                   })}
@@ -530,42 +1102,109 @@ function App() {
             })}
           </div>
         </div>
+        {gesturePreview && (
+          <div
+            className="gesture-live-label"
+            role="status"
+            aria-live="polite"
+            style={{
+              left: `${Math.max(8, Math.min(gesturePreview.pointerX + 14, window.innerWidth - 300))}px`,
+              top: `${Math.max(8, gesturePreview.pointerY - 38)}px`,
+            }}
+          >
+            {gesturePreview.event.allDay
+              ? `All day · ${formatDuration(gesturePreview.durationMinutes)}`
+              : `${eventDateFormatter.format(parseDateKey(gesturePreview.event.startDate))} ${formatTime(gesturePreview.event.startTime)} – ${eventDateFormatter.format(parseDateKey(gesturePreview.event.endDate))} ${formatTime(gesturePreview.event.endTime)} · ${formatDuration(gesturePreview.durationMinutes)}`}
+          </div>
+        )}
       </div>
     );
   }
 
   function renderMonthView() {
     const monthDays = getMonthGrid(selectedDate.getFullYear(), selectedDate.getMonth());
+    const monthEvents = displayedEvents.filter((event) => event.allDay || isLongTimedEvent(event));
+    const monthSegments = getDateSegments(monthEvents, monthDays);
     return (
       <div className="month-view">
         <div className="month-weekdays">
           {weekdays.map((day) => <div className="month-weekday" key={day}>{day}</div>)}
         </div>
         <div className="month-grid" role="grid" aria-label={monthFormatter.format(selectedDate)}>
-          {monthDays.map((date) => {
-            const key = formatDateKey(date);
-            const dayEvents = eventsForDate(date);
+          {Array.from({ length: 6 }, (_, weekIndex) => {
+            const weekDates = monthDays.slice(weekIndex * 7, weekIndex * 7 + 7);
+            const weekSegments = monthSegments.filter((segment) => segment.weekIndex === weekIndex);
+            const rows = Math.max(0, ...weekSegments.map((segment) => segment.row + 1));
+            const minHeight = Math.max(110, 82 + rows * 20);
             return (
-              <div
-                className={`month-cell ${date.getMonth() !== selectedDate.getMonth() ? "month-outside" : ""}`}
-                key={key}
-                role="gridcell"
-              >
-                <button
-                  className={`month-day-number ${key === todayKey ? "is-current-day" : ""}`}
-                  type="button"
-                  onClick={() => selectDate(date)}
-                  aria-label={longDateFormatter.format(date)}
-                >
-                  {date.getDate()}
-                </button>
-                <div className="month-events">
-                  {dayEvents.slice(0, 3).map((event) =>
-                    renderEventButton(event, `event-chip month-event ${event.allDay ? "month-all-day" : ""}`, date),
-                  )}
-                  {dayEvents.length > 3 && (
-                    <span className="more-events">+{dayEvents.length - 3} more</span>
-                  )}
+              <div className="month-week-row" key={formatDateKey(weekDates[0])} style={{ minHeight }}>
+                {weekDates.map((date) => {
+                  const key = formatDateKey(date);
+                  const dayEvents = eventsForDate(date)
+                    .filter((event) => !event.allDay && !isLongTimedEvent(event))
+                    .map((event) => {
+                      const segment = getTimedEventSegment(event, key);
+                      return segment ? {
+                        displayEvent: {
+                          ...event,
+                          startTime: timeFromMinutes(segment.startMinute),
+                          endTime: timeFromMinutes(segment.endMinute),
+                        },
+                        sourceEvent: event,
+                      } : null;
+                    })
+                    .filter((item): item is { displayEvent: CalendarEvent; sourceEvent: CalendarEvent } => item !== null);
+                  return (
+                    <div
+                      className={`month-cell ${date.getMonth() !== selectedDate.getMonth() ? "month-outside" : ""}`}
+                      key={key}
+                      role="gridcell"
+                    >
+                      <button
+                        className={`month-day-number ${key === todayKey ? "is-current-day" : ""}`}
+                        type="button"
+                        onClick={() => selectDate(date)}
+                        aria-label={longDateFormatter.format(date)}
+                      >
+                        {date.getDate()}
+                      </button>
+                      <div className="month-events" style={{ marginTop: `${rows * 20}px` }}>
+                        {dayEvents.slice(0, 3).map((event) =>
+                          renderEventButton(
+                            event.displayEvent,
+                            "event-chip month-event",
+                            date,
+                            false,
+                            undefined,
+                            formatTime(event.displayEvent.startTime),
+                            event.sourceEvent,
+                          ),
+                        )}
+                        {dayEvents.length > 3 && (
+                          <span className="more-events">+{dayEvents.length - 3} more</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="month-span-layer" aria-label="All-day and multi-day events">
+                  {weekSegments.map((segment) => renderEventButton(
+                    segment.event,
+                    [
+                      "event-chip",
+                      "month-event",
+                      "month-span-event",
+                      segment.event.allDay ? "month-all-day" : "",
+                      segment.continuesBefore ? "continues-before" : "",
+                      segment.continuesAfter ? "continues-after" : "",
+                    ].filter(Boolean).join(" "),
+                    parseDateKey(segment.event.startDate),
+                    false,
+                    {
+                      gridColumn: `${segment.startColumn + 1} / ${segment.endColumn + 2}`,
+                      gridRow: segment.row + 1,
+                    },
+                  ))}
                 </div>
               </div>
             );
@@ -581,7 +1220,7 @@ function App() {
         <div className="brand-row">
           <a className="brand" href="/" aria-label="Daymark home">
             <span className="brand-mark"><CalendarIcon /></span>
-            {!sidebarCollapsed && <span>daymark</span>}
+            <span className="sidebar-label">Daymark</span>
           </a>
           <button
             className="icon-button sidebar-toggle"
@@ -604,18 +1243,25 @@ function App() {
           aria-label="Create event"
         >
           <span className="create-plus">+</span>
-          {!sidebarCollapsed && <span>Create event</span>}
+          <span className="sidebar-label">Create event</span>
         </button>
 
-        {!sidebarCollapsed && (
-          <>
-            {renderMiniCalendar()}
-            <div className="sidebar-note">
-              <span className="note-dot" />
-              <span>Make room for what matters.</span>
-            </div>
-          </>
-        )}
+        <div
+          className="sidebar-expandable"
+          aria-hidden={sidebarCollapsed}
+          inert={sidebarCollapsed}
+        >
+          {renderMiniCalendar()}
+          {renderCalendarGroups()}
+        </div>
+        <div
+          className="sidebar-note sidebar-expandable"
+          aria-hidden={sidebarCollapsed}
+          inert={sidebarCollapsed}
+        >
+          <span className="note-dot" />
+          <span>Make room for what matters.</span>
+        </div>
       </aside>
 
       <main className="main-panel">
@@ -638,6 +1284,16 @@ function App() {
               <button className={view === "week" ? "active" : ""} type="button" onClick={() => setView("week")} aria-pressed={view === "week"}>Week</button>
               <button className={view === "month" ? "active" : ""} type="button" onClick={() => setView("month")} aria-pressed={view === "month"}>Month</button>
             </div>
+            {view === "week" && (
+              <label className="weekends-toggle">
+                <input
+                  type="checkbox"
+                  checked={showWeekends}
+                  onChange={(event) => changeWeekendVisibility(event.target.checked)}
+                />
+                Show weekends
+              </label>
+            )}
             <button
               className="icon-button theme-toggle"
               type="button"
@@ -682,18 +1338,56 @@ function App() {
               required
               autoFocus
             />
+            <label className="field-label" htmlFor="event-calendar">Calendar</label>
+            <select
+              id="event-calendar"
+              name="calendarId"
+              value={draft.calendarId}
+              onChange={(event) => {
+                const calendar = writableCalendars.find((item) => item.id === event.target.value);
+                setDraft({
+                  ...draft,
+                  calendarId: event.target.value,
+                  color: calendar?.color ?? draft.color,
+                });
+              }}
+              required
+            >
+              {writableCalendars.map((calendar) => (
+                <option key={calendar.id} value={calendar.id}>
+                  {calendar.name}{calendar.visible ? "" : " (hidden)"}
+                </option>
+              ))}
+            </select>
             <div className="field-row">
               <div>
-                <label className="field-label" htmlFor="event-date">Date</label>
+                <label className="field-label" htmlFor="event-start-date">Start date</label>
                 <input
-                  id="event-date"
-                  name="date"
+                  id="event-start-date"
+                  name="startDate"
                   type="date"
-                  value={draft.date}
-                  onChange={(event) => setDraft({ ...draft, date: event.target.value })}
+                  value={draft.startDate}
+                  onChange={(event) => setDraft({
+                    ...draft,
+                    startDate: event.target.value,
+                    endDate: draft.endDate < event.target.value ? event.target.value : draft.endDate,
+                  })}
                   required
                 />
               </div>
+              <div>
+                <label className="field-label" htmlFor="event-end-date">End date</label>
+                <input
+                  id="event-end-date"
+                  name="endDate"
+                  type="date"
+                  value={draft.endDate}
+                  onChange={(event) => setDraft({ ...draft, endDate: event.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="field-row">
               <label className="all-day-field">
                 <input
                   type="checkbox"
@@ -701,10 +1395,8 @@ function App() {
                   onChange={(event) => setDraft({
                     ...draft,
                     allDay: event.target.checked,
-                    time: draft.time || "09:00",
-                    duration: event.target.checked
-                      ? 1440
-                      : Math.min(60, 1440 - minuteFromTime(draft.time || "09:00")),
+                    startTime: event.target.checked ? "" : draft.startTime || "09:00",
+                    endTime: event.target.checked ? "" : draft.endTime || "10:00",
                   })}
                 />
                 All day
@@ -713,36 +1405,49 @@ function App() {
             {!draft.allDay && (
               <div className="field-row">
                 <div>
-                  <label className="field-label" htmlFor="event-time">Start time</label>
+                  <label className="field-label" htmlFor="event-start-time">Start time</label>
                   <input
-                    id="event-time"
-                    name="time"
+                    id="event-start-time"
+                    name="startTime"
                     type="time"
-                    value={draft.time}
-                    onChange={(event) => setDraft({
-                      ...draft,
-                      time: event.target.value,
-                      duration: Math.min(draft.duration, 1440 - minuteFromTime(event.target.value || "00:00")),
-                    })}
+                    value={draft.startTime}
+                    onChange={(event) => setDraft({ ...draft, startTime: event.target.value })}
                     required
                   />
                 </div>
                 <div>
-                  <label className="field-label" htmlFor="event-duration">Duration (minutes)</label>
+                  <label className="field-label" htmlFor="event-end-time">End time</label>
                   <input
-                    id="event-duration"
-                    name="duration"
-                    type="number"
-                    min="1"
-                    max={1440 - minuteFromTime(draft.time || "00:00")}
-                    step="1"
-                    value={draft.duration}
-                    onChange={(event) => setDraft({ ...draft, duration: Number(event.target.value) })}
+                    id="event-end-time"
+                    name="endTime"
+                    type="time"
+                    value={draft.endTime}
+                    onChange={(event) => setDraft({ ...draft, endTime: event.target.value })}
                     required
                   />
                 </div>
               </div>
             )}
+            <label className="field-label" htmlFor="event-location">Location <span className="optional">(optional)</span></label>
+            <input
+              id="event-location"
+              name="location"
+              type="text"
+              value={draft.location}
+              onChange={(event) => setDraft({ ...draft, location: event.target.value })}
+              maxLength={200}
+              placeholder="Add a place"
+            />
+            <label className="field-label" htmlFor="event-link">Link <span className="optional">(optional)</span></label>
+            <input
+              id="event-link"
+              name="link"
+              type="url"
+              value={draft.link}
+              onChange={(event) => setDraft({ ...draft, link: event.target.value })}
+              maxLength={2048}
+              placeholder="https://"
+            />
             <span className="field-label">Colour</span>
             <div className="color-options" role="group" aria-label="Event colour">
               {EVENT_COLORS.map((color) => (
@@ -774,6 +1479,105 @@ function App() {
               <button className="save-button" type="submit">{draft.id ? "Save changes" : "Save event"}</button>
             </div>
           </form>
+        </aside>
+      )}
+      {groupDraft && (
+        <aside className="event-panel" aria-label={groupDraft.id ? "Edit calendar group" : "Create calendar group"}>
+          <form onSubmit={saveGroupDraft}>
+            <div className="dialog-heading">
+              <div>
+                <span className="eyebrow">CALENDAR ORGANIZATION</span>
+                <h2>{groupDraft.id ? "Edit group" : "New group"}</h2>
+              </div>
+              <button className="icon-button close-dialog" type="button" onClick={() => setGroupDraft(null)} aria-label="Close group panel">×</button>
+            </div>
+            <label className="field-label" htmlFor="calendar-group-name">Group name</label>
+            <input
+              id="calendar-group-name"
+              name="groupName"
+              type="text"
+              value={groupDraft.name}
+              onChange={(event) => setGroupDraft({ ...groupDraft, name: event.target.value })}
+              maxLength={50}
+              required
+              autoFocus
+            />
+            <span className="field-label">Group colour</span>
+            <div className="color-options" role="group" aria-label="Group colour">
+              {EVENT_COLORS.map((color) => (
+                <button
+                  className={`color-option color-${color} ${groupDraft.color === color ? "selected" : ""}`}
+                  type="button"
+                  key={color}
+                  onClick={() => setGroupDraft({ ...groupDraft, color })}
+                  aria-label={`${color} colour`}
+                  aria-pressed={groupDraft.color === color}
+                />
+              ))}
+            </div>
+            {formError && <p className="form-error" role="alert">{formError}</p>}
+            <div className="dialog-actions">
+              <span className="action-spacer" />
+              <button className="cancel-button" type="button" onClick={() => setGroupDraft(null)}>Cancel</button>
+              <button className="save-button" type="submit">{groupDraft.id ? "Save group" : "Create group"}</button>
+            </div>
+          </form>
+        </aside>
+      )}
+      {calendarDraft && (
+        <aside className="event-panel" aria-label="Create calendar">
+          <form onSubmit={saveCalendarDraft}>
+            <div className="dialog-heading">
+              <div>
+                <span className="eyebrow">CALENDAR ORGANIZATION</span>
+                <h2>New calendar</h2>
+              </div>
+              <button className="icon-button close-dialog" type="button" onClick={() => setCalendarDraft(null)} aria-label="Close calendar panel">×</button>
+            </div>
+            <label className="field-label" htmlFor="calendar-name">Calendar name</label>
+            <input
+              id="calendar-name"
+              name="calendarName"
+              type="text"
+              value={calendarDraft.name}
+              onChange={(event) => setCalendarDraft({ ...calendarDraft, name: event.target.value })}
+              maxLength={50}
+              required
+              autoFocus
+            />
+            <p className="calendar-form-note">
+              Added to {calendarGroups.find((group) => group.id === calendarDraft.groupId)?.name}.
+            </p>
+            {formError && <p className="form-error" role="alert">{formError}</p>}
+            <div className="dialog-actions">
+              <span className="action-spacer" />
+              <button className="cancel-button" type="button" onClick={() => setCalendarDraft(null)}>Cancel</button>
+              <button className="save-button" type="submit">Create calendar</button>
+            </div>
+          </form>
+        </aside>
+      )}
+      {groupToDelete && (
+        <aside className="event-panel" role="alertdialog" aria-modal="true" aria-label={`Delete ${groupToDelete.name}`}>
+          <div className="group-delete-panel">
+            <div className="dialog-heading">
+              <div>
+                <span className="eyebrow">REMOVE CALENDAR GROUP</span>
+                <h2>Delete {groupToDelete.name}?</h2>
+              </div>
+              <button className="icon-button close-dialog" type="button" onClick={() => setGroupToDelete(null)} aria-label="Close delete confirmation">×</button>
+            </div>
+            <p className="calendar-form-note">
+              This also permanently deletes {events.filter((event) =>
+                groupToDelete.calendars.some((calendar) => calendar.id === event.calendarId),
+              ).length} saved event(s) in this group from this device.
+            </p>
+            <div className="dialog-actions">
+              <span className="action-spacer" />
+              <button className="cancel-button" type="button" onClick={() => setGroupToDelete(null)}>Cancel</button>
+              <button className="delete-button" type="button" onClick={removeGroup}>Delete group and events</button>
+            </div>
+          </div>
         </aside>
       )}
     </div>
