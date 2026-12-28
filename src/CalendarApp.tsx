@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { CalendarDays, ChevronLeft, ChevronRight, Moon, Sun, X } from "lucide-react";
+import { Button } from "./components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog";
 import {
   EVENT_COLORS,
   deleteEvent,
@@ -187,10 +190,9 @@ function CalendarIcon() {
 }
 
 function Chevron({ direction }: { direction: "left" | "right" }) {
+  const Icon = direction === "left" ? ChevronLeft : ChevronRight;
   return (
-    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className={`chevron chevron-${direction}`}>
-      <path d="m7.5 4.5 5.5 5.5-5.5 5.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <Icon aria-hidden="true" className={`chevron chevron-${direction}`} />
   );
 }
 
@@ -229,6 +231,7 @@ interface DatePickerFieldProps {
   label: string;
   value: string;
   theme: CalendarTheme;
+  portalContainer?: HTMLElement | null;
   minDate?: string;
   onChange: (value: string) => void;
   required?: boolean;
@@ -240,6 +243,7 @@ function DatePickerField({
   label,
   value,
   theme,
+  portalContainer,
   minDate,
   onChange,
   required = false,
@@ -412,7 +416,7 @@ function DatePickerField({
         aria-label={`Choose ${label.toLowerCase()}`}
         onClick={openPicker}
       >
-        <CalendarIcon />
+        <CalendarDays aria-hidden="true" />
       </button>
       {isOpen && createPortal(
         <div
@@ -467,7 +471,7 @@ function DatePickerField({
             })}
           </div>
         </div>,
-        document.body,
+        portalContainer ?? document.body,
       )}
     </div>
   );
@@ -478,6 +482,7 @@ function App() {
   const [miniMonth, setMiniMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [view, setView] = useState<ViewMode>("week");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [eventDialogContainer, setEventDialogContainer] = useState<HTMLDivElement | null>(null);
   const [theme, setTheme] = useState<CalendarTheme>("light");
   const [showWeekends, setShowWeekends] = useState(true);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -1193,12 +1198,12 @@ function App() {
         onPointerDown={canDrag ? (pointer) => beginGesture(pointer, "move", date, sourceEvent) : undefined}
         aria-label={`${readOnly ? "Read-only" : "Edit"} ${sourceEvent.title}${sourceEvent.allDay ? ", all day" : ` from ${formatTime(sourceEvent.startTime)} to ${formatTime(sourceEvent.endTime)}`}`}
       >
+        <span className="event-chip-title">{sourceEvent.title}</span>
         {!sourceEvent.allDay && (
           <span className="event-chip-time">
             {timeLabel ?? formatTime(event.startTime)}
           </span>
         )}
-        <span className="event-chip-title">{sourceEvent.title}</span>
         {canResize && (rangeEvent
           ? (
             <span
@@ -1771,7 +1776,9 @@ function App() {
               aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
               title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
             >
-              {theme === "light" ? "☾" : "☀"}
+              {theme === "light"
+                ? <Moon aria-hidden="true" size={18} />
+                : <Sun aria-hidden="true" size={18} />}
             </button>
           </div>
         </header>
@@ -1788,174 +1795,212 @@ function App() {
 
       {renderMoreEventsPopover()}
 
-      {draft && (
-        <aside className="event-panel" aria-label={draft.id ? "Edit event" : "Create event"}>
-          <form onSubmit={saveDraft}>
-            <div className="dialog-heading">
-              <div>
-                <span className="eyebrow">{draft.id ? "UPDATE YOUR PLAN" : "MAKE A PLAN"}</span>
-                <h2>{draft.id ? "Edit event" : "New event"}</h2>
-              </div>
-              <button className="icon-button close-dialog" type="button" onClick={() => setDraft(null)} aria-label="Close event panel">×</button>
-            </div>
-            <label className="field-label" htmlFor="event-title">Event name</label>
-            <input
-              id="event-title"
-              name="title"
-              type="text"
-              value={draft.title}
-              onChange={(event) => setDraft({ ...draft, title: event.target.value })}
-              maxLength={100}
-              placeholder="A little something to look forward to"
-              required
-              autoFocus
-            />
-            <label className="field-label" htmlFor="event-calendar">Calendar</label>
-            <select
-              id="event-calendar"
-              name="calendarId"
-              value={draft.calendarId}
-              onChange={(event) => {
-                const calendar = writableCalendars.find((item) => item.id === event.target.value);
-                setDraft({
-                  ...draft,
-                  calendarId: event.target.value,
-                  color: calendar?.color ?? draft.color,
-                });
-              }}
-              required
+      <Dialog open={Boolean(draft)} onOpenChange={(open) => { if (!open) setDraft(null); }}>
+        {draft && (
+          <DialogContent
+            ref={setEventDialogContainer}
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget) {
+                event.preventDefault();
+                setDraft(null);
+              }
+            }}
+          >
+            <section
+              className="event-panel event-dialog-panel"
+              data-theme={theme}
+              aria-label={draft.id ? "Edit event" : "Create event"}
             >
-              {writableCalendars.map((calendar) => (
-                <option key={calendar.id} value={calendar.id}>
-                  {calendar.name}{calendar.visible ? "" : " (hidden)"}
-                </option>
-              ))}
-            </select>
-            <div className="field-row date-field-row">
-              <div>
-                <label className="field-label" htmlFor="event-start-date">Start date</label>
-                <DatePickerField
-                  id="event-start-date"
-                  name="startDate"
-                  value={draft.startDate}
-                  label="Start date"
-                  theme={theme}
-                  onChange={(startDate) => setDraft({
-                    ...draft,
-                    startDate,
-                    endDate: dateFromInput(startDate) && draft.endDate < startDate ? startDate : draft.endDate,
-                  })}
-                  required
-                />
-              </div>
-              <div>
-                <label className="field-label" htmlFor="event-end-date">End date</label>
-                <DatePickerField
-                  id="event-end-date"
-                  name="endDate"
-                  value={draft.endDate}
-                  label="End date"
-                  theme={theme}
-                  minDate={dateFromInput(draft.startDate) ? draft.startDate : undefined}
-                  onChange={(endDate) => setDraft({ ...draft, endDate })}
-                  required
-                />
-              </div>
-            </div>
-            <div className="field-row">
-              <label className="all-day-field">
+              <form onSubmit={saveDraft}>
+                <div className="dialog-heading">
+                  <div>
+                    <span className="eyebrow">{draft.id ? "UPDATE YOUR PLAN" : "MAKE A PLAN"}</span>
+                    <DialogTitle>{draft.id ? "Edit event" : "New event"}</DialogTitle>
+                    <DialogDescription className="sr-only">
+                      Add event details and save them to your calendar.
+                    </DialogDescription>
+                  </div>
+                  <Button
+                    className="icon-button close-dialog"
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    onClick={() => setDraft(null)}
+                    aria-label="Close event panel"
+                  >
+                    <X aria-hidden="true" />
+                  </Button>
+                </div>
+                <label className="field-label" htmlFor="event-title">Event name</label>
                 <input
-                  type="checkbox"
-                  checked={draft.allDay}
-                  onChange={(event) => setDraft({
-                    ...draft,
-                    allDay: event.target.checked,
-                    startTime: event.target.checked ? "" : draft.startTime || "09:00",
-                    endTime: event.target.checked ? "" : draft.endTime || "10:00",
-                  })}
+                  id="event-title"
+                  name="title"
+                  type="text"
+                  value={draft.title}
+                  onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+                  maxLength={100}
+                  placeholder="A little something to look forward to"
+                  required
+                  autoFocus
                 />
-                All day
-              </label>
-            </div>
-            {!draft.allDay && (
-              <div className="field-row">
-                <div>
-                  <label className="field-label" htmlFor="event-start-time">Start time</label>
-                  <input
-                    id="event-start-time"
-                    name="startTime"
-                    type="time"
-                    value={draft.startTime}
-                    onChange={(event) => setDraft({ ...draft, startTime: event.target.value })}
-                    required
-                  />
+                <label className="field-label" htmlFor="event-calendar">Calendar</label>
+                <select
+                  id="event-calendar"
+                  name="calendarId"
+                  value={draft.calendarId}
+                  onChange={(event) => {
+                    const calendar = writableCalendars.find((item) => item.id === event.target.value);
+                    setDraft({
+                      ...draft,
+                      calendarId: event.target.value,
+                      color: calendar?.color ?? draft.color,
+                    });
+                  }}
+                  required
+                >
+                  {writableCalendars.map((calendar) => (
+                    <option key={calendar.id} value={calendar.id}>
+                      {calendar.name}{calendar.visible ? "" : " (hidden)"}
+                    </option>
+                  ))}
+                </select>
+                <div className="field-row date-field-row">
+                  <div>
+                    <label className="field-label" htmlFor="event-start-date">Start date</label>
+                    <DatePickerField
+                      id="event-start-date"
+                      name="startDate"
+                      value={draft.startDate}
+                      label="Start date"
+                      theme={theme}
+                      portalContainer={eventDialogContainer}
+                      onChange={(startDate) => setDraft({
+                        ...draft,
+                        startDate,
+                        endDate: dateFromInput(startDate) && draft.endDate < startDate ? startDate : draft.endDate,
+                      })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="event-end-date">End date</label>
+                    <DatePickerField
+                      id="event-end-date"
+                      name="endDate"
+                      value={draft.endDate}
+                      label="End date"
+                      theme={theme}
+                      portalContainer={eventDialogContainer}
+                      minDate={dateFromInput(draft.startDate) ? draft.startDate : undefined}
+                      onChange={(endDate) => setDraft({ ...draft, endDate })}
+                      required
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="field-label" htmlFor="event-end-time">End time</label>
-                  <input
-                    id="event-end-time"
-                    name="endTime"
-                    type="time"
-                    value={draft.endTime}
-                    onChange={(event) => setDraft({ ...draft, endTime: event.target.value })}
-                    required
-                  />
+                <div className="field-row">
+                  <label className="all-day-field">
+                    <input
+                      type="checkbox"
+                      checked={draft.allDay}
+                      onChange={(event) => setDraft({
+                        ...draft,
+                        allDay: event.target.checked,
+                        startTime: event.target.checked ? "" : draft.startTime || "09:00",
+                        endTime: event.target.checked ? "" : draft.endTime || "10:00",
+                      })}
+                    />
+                    All day
+                  </label>
                 </div>
-              </div>
-            )}
-            <label className="field-label" htmlFor="event-location">Location <span className="optional">(optional)</span></label>
-            <input
-              id="event-location"
-              name="location"
-              type="text"
-              value={draft.location}
-              onChange={(event) => setDraft({ ...draft, location: event.target.value })}
-              maxLength={200}
-              placeholder="Add a place"
-            />
-            <label className="field-label" htmlFor="event-link">Link <span className="optional">(optional)</span></label>
-            <input
-              id="event-link"
-              name="link"
-              type="url"
-              value={draft.link}
-              onChange={(event) => setDraft({ ...draft, link: event.target.value })}
-              maxLength={2048}
-              placeholder="https://"
-            />
-            <span className="field-label">Colour</span>
-            <div className="color-options" role="group" aria-label="Event colour">
-              {EVENT_COLORS.map((color) => (
-                <button
-                  className={`color-option color-${color} ${draft.color === color ? "selected" : ""}`}
-                  type="button"
-                  key={color}
-                  onClick={() => setDraft({ ...draft, color })}
-                  aria-label={`${color} colour`}
-                  aria-pressed={draft.color === color}
+                {!draft.allDay && (
+                  <div className="field-row">
+                    <div>
+                      <label className="field-label" htmlFor="event-start-time">Start time</label>
+                      <input
+                        id="event-start-time"
+                        name="startTime"
+                        type="time"
+                        value={draft.startTime}
+                        onChange={(event) => setDraft({ ...draft, startTime: event.target.value })}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="event-end-time">End time</label>
+                      <input
+                        id="event-end-time"
+                        name="endTime"
+                        type="time"
+                        value={draft.endTime}
+                        onChange={(event) => setDraft({ ...draft, endTime: event.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+                )}
+                <label className="field-label" htmlFor="event-location">Location <span className="optional">(optional)</span></label>
+                <input
+                  id="event-location"
+                  name="location"
+                  type="text"
+                  value={draft.location}
+                  onChange={(event) => setDraft({ ...draft, location: event.target.value })}
+                  maxLength={200}
+                  placeholder="Add a place"
                 />
-              ))}
-            </div>
-            <label className="field-label" htmlFor="event-notes">Notes <span className="optional">(optional)</span></label>
-            <textarea
-              id="event-notes"
-              name="notes"
-              value={draft.notes}
-              onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
-              maxLength={2000}
-              rows={4}
-              placeholder="Add any details you want to remember"
-            />
-            {formError && <p className="form-error" role="alert">{formError}</p>}
-            <div className="dialog-actions">
-              {draft.id && <button className="delete-button" type="button" onClick={removeDraftEvent}>Delete event</button>}
-              <span className="action-spacer" />
-              <button className="cancel-button" type="button" onClick={() => setDraft(null)}>Cancel</button>
-              <button className="save-button" type="submit">{draft.id ? "Save changes" : "Save event"}</button>
-            </div>
-          </form>
-        </aside>
-      )}
+                <label className="field-label" htmlFor="event-link">Link <span className="optional">(optional)</span></label>
+                <input
+                  id="event-link"
+                  name="link"
+                  type="url"
+                  value={draft.link}
+                  onChange={(event) => setDraft({ ...draft, link: event.target.value })}
+                  maxLength={2048}
+                  placeholder="https://"
+                />
+                <span className="field-label">Colour</span>
+                <div className="color-options" role="group" aria-label="Event colour">
+                  {EVENT_COLORS.map((color) => (
+                    <button
+                      className={`color-option color-${color} ${draft.color === color ? "selected" : ""}`}
+                      type="button"
+                      key={color}
+                      onClick={() => setDraft({ ...draft, color })}
+                      aria-label={`${color} colour`}
+                      aria-pressed={draft.color === color}
+                    />
+                  ))}
+                </div>
+                <label className="field-label" htmlFor="event-notes">Notes <span className="optional">(optional)</span></label>
+                <textarea
+                  id="event-notes"
+                  name="notes"
+                  value={draft.notes}
+                  onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+                  maxLength={2000}
+                  rows={4}
+                  placeholder="Add any details you want to remember"
+                />
+                {formError && <p className="form-error" role="alert">{formError}</p>}
+                <div className="dialog-actions">
+                  {draft.id && (
+                    <Button className="delete-button" variant="destructive" size="sm" type="button" onClick={removeDraftEvent}>
+                      Delete event
+                    </Button>
+                  )}
+                  <span className="action-spacer" />
+                  <Button className="cancel-button" variant="outline" size="sm" type="button" onClick={() => setDraft(null)}>
+                    Cancel
+                  </Button>
+                  <Button className="save-button" size="sm" type="submit">
+                    {draft.id ? "Save changes" : "Save event"}
+                  </Button>
+                </div>
+              </form>
+            </section>
+          </DialogContent>
+        )}
+      </Dialog>
       {readOnlyEvent && (
         <aside className="event-panel read-only-event-panel" role="dialog" aria-label="Event details">
           <div className="dialog-heading">

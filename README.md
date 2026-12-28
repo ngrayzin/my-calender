@@ -4,6 +4,10 @@ Daymark is a calm, local-first calendar built with React, TypeScript, and Vite.
 Events are saved in your browser's local storage; no account or backend is
 required.
 
+The interface uses Tailwind CSS, shadcn/ui-style React components, and Lucide
+icons. Shared light/dark theme, spacing, and radius tokens live in
+`src/daymark.css`; reusable UI primitives are in `src/components/ui/`.
+
 Create events from the week grid by clicking a time or dragging across a time
 range. Events have a start and end date; timed events also have start and end
 times, while all-day ranges include both dates. Events can also include a
