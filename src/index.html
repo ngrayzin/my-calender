@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f7f4">
+    <title>Calendar</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Calendar home">
+          <span class="brand-mark" aria-hidden="true">C</span>
+          <span>Calendar</span>
+        </a>
+        <button class="button button-primary" id="add-event" type="button">＋ Add event</button>
+      </header>
+
+      <section class="workspace" aria-label="Calendar">
+        <div class="calendar-panel">
+          <div class="calendar-toolbar">
+            <div class="month-controls">
+              <button class="icon-button" id="previous-month" type="button" aria-label="Previous month">‹</button>
+              <button class="icon-button" id="next-month" type="button" aria-label="Next month">›</button>
+              <h1 id="month-label"></h1>
+            </div>
+            <button class="button button-subtle" id="today" type="button">Today</button>
+          </div>
+          <div class="calendar-grid" id="calendar-grid" role="grid" aria-label="Month view"></div>
+        </div>
+
+        <aside class="agenda-panel" aria-labelledby="agenda-title">
+          <p class="eyebrow">YOUR DAY</p>
+          <h2 id="agenda-title"></h2>
+          <p class="storage-notice" id="storage-notice" role="alert" hidden></p>
+          <p class="empty-state" id="empty-state">Nothing planned. Enjoy the breathing room.</p>
+          <ul class="event-list" id="event-list"></ul>
+        </aside>
+      </section>
+    </main>
+
+    <dialog class="event-dialog" id="event-dialog" aria-labelledby="dialog-title">
+      <form id="event-form">
+        <div class="dialog-heading">
+          <h2 id="dialog-title">New event</h2>
+          <button class="icon-button" id="close-dialog" type="button" aria-label="Close">×</button>
+        </div>
+        <label class="field-label" for="event-title">Event name</label>
+        <input id="event-title" name="title" type="text" maxlength="100" placeholder="e.g. Coffee with Sam" required>
+        <div class="field-row">
+          <div>
+            <label class="field-label" for="event-date">Date</label>
+            <input id="event-date" name="date" type="date" required>
+          </div>
+          <div>
+            <label class="field-label" for="event-time">Time <span class="optional">(optional)</span></label>
+            <input id="event-time" name="time" type="time">
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button class="button button-danger" id="delete-event" type="button" hidden>Delete</button>
+          <span class="action-spacer"></span>
+          <button class="button button-subtle" id="cancel-dialog" type="button">Cancel</button>
+          <button class="button button-primary" id="save-event" type="submit">Save event</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "simple-local-calendar",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  }
+}

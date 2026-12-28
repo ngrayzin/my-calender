@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  project-structure:
+    name: Test calendar app
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify expected directories
+        run: |
+          test -d src
+          test -d tests
+          test -d .github/agents
+          test -d .github/workflows
+      - name: Run tests
+        run: npm test
