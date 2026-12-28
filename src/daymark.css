@@ -425,6 +425,7 @@ a:focus-visible {
 
 .week-header {
   display: grid;
+  min-width: 760px;
   min-height: 93px;
   flex: 0 0 auto;
   grid-template-columns: 58px repeat(7, minmax(0, 1fr));
@@ -1099,5 +1100,274 @@ a:focus-visible {
   *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+.app-shell {
+  position: relative;
+  color: var(--ink);
+}
+
+.schedule-day {
+  cursor: crosshair;
+}
+
+.schedule-day:focus-visible {
+  outline: 2px solid #8da78f;
+  outline-offset: -2px;
+}
+
+.timed-event-position {
+  right: auto;
+  padding: 0 2px;
+}
+
+.event-chip {
+  position: relative;
+  border-left-color: var(--event-color, #789079);
+  background: color-mix(in srgb, var(--event-color, #789079) 14%, white);
+  color: color-mix(in srgb, var(--event-color, #789079) 58%, #202820);
+}
+
+.event-chip:hover {
+  background: color-mix(in srgb, var(--event-color, #789079) 22%, white);
+}
+
+.event-chip[data-color="sage"] { --event-color: #789079; }
+.event-chip[data-color="blue"] { --event-color: #6384b5; }
+.event-chip[data-color="violet"] { --event-color: #9272b2; }
+.event-chip[data-color="rose"] { --event-color: #c2767c; }
+.event-chip[data-color="amber"] { --event-color: #bf9250; }
+
+.timed-event {
+  touch-action: none;
+  cursor: move;
+}
+
+.all-day-chip {
+  touch-action: none;
+  cursor: move;
+}
+
+.event-resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.event-panel {
+  position: fixed;
+  z-index: 10;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(390px, 100vw);
+  overflow-y: auto;
+  padding: 27px 25px;
+  border-left: 1px solid #e7eae5;
+  background: #fff;
+  box-shadow: -16px 0 45px #1c261f1c;
+}
+
+.event-panel form {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+}
+
+.event-panel .dialog-heading {
+  margin-bottom: 25px;
+}
+
+.event-panel input:not([type="checkbox"]),
+.event-panel textarea {
+  width: 100%;
+  min-height: 42px;
+  margin-bottom: 17px;
+  padding: 10px 11px;
+  border: 1px solid #e0e5de;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.event-panel textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+.event-panel input:focus,
+.event-panel textarea:focus {
+  border-color: #91a892;
+}
+
+.all-day-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: end;
+  margin-top: 25px;
+  color: #4d554d;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.all-day-field input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--green);
+}
+
+.color-options {
+  display: flex;
+  gap: 11px;
+  margin: 0 0 20px;
+}
+
+.color-option {
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #dfe4dd;
+}
+
+.color-option.selected {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.color-sage { background: #789079; }
+.color-blue { background: #6384b5; }
+.color-violet { background: #9272b2; }
+.color-rose { background: #c2767c; }
+.color-amber { background: #bf9250; }
+
+.form-error {
+  margin: 0 0 12px;
+  color: #a45248;
+  font-size: 12px;
+}
+
+.event-panel .dialog-actions {
+  margin-top: auto;
+  padding-top: 18px;
+}
+
+.theme-toggle {
+  border: 1px solid #e4e8e2;
+  font-size: 17px;
+}
+
+.app-shell[data-theme="dark"] {
+  --ink: #e5ebe5;
+  --muted: #a1aba1;
+  --line: #343d36;
+  --soft-line: #2b332d;
+  --green: #83a385;
+  --green-dark: #a2c0a3;
+  --green-pale: #27342a;
+  background: #171d19;
+  color: var(--ink);
+}
+
+.app-shell[data-theme="dark"] .sidebar,
+.app-shell[data-theme="dark"] .calendar-content,
+.app-shell[data-theme="dark"] .event-panel {
+  border-color: var(--line);
+  background: #202722;
+}
+
+.app-shell[data-theme="dark"] .main-panel {
+  background: #171d19;
+}
+
+.app-shell[data-theme="dark"] .today-button,
+.app-shell[data-theme="dark"] .view-switch,
+.app-shell[data-theme="dark"] .event-panel input:not([type="checkbox"]),
+.app-shell[data-theme="dark"] .event-panel textarea {
+  border-color: var(--line);
+  background: #252d27;
+  color: var(--ink);
+}
+
+.app-shell[data-theme="dark"] .view-switch button.active {
+  background: #344237;
+  color: #d4e4d4;
+}
+
+.app-shell[data-theme="dark"] .event-chip {
+  background: color-mix(in srgb, var(--event-color, #789079) 24%, #202722);
+  color: color-mix(in srgb, var(--event-color, #789079) 65%, #f3f6f3);
+}
+
+.app-shell[data-theme="dark"] .event-chip:hover {
+  background: color-mix(in srgb, var(--event-color, #789079) 34%, #202722);
+}
+
+.app-shell[data-theme="dark"] .event-chip-time,
+.app-shell[data-theme="dark"] .month-event .event-chip-time {
+  color: #b1c2b1;
+}
+
+.app-shell[data-theme="dark"] .month-outside {
+  background: #1c231e;
+}
+
+.app-shell[data-theme="dark"] .hour-line,
+.app-shell[data-theme="dark"] .today-button,
+.app-shell[data-theme="dark"] .view-switch,
+.app-shell[data-theme="dark"] .theme-toggle {
+  border-color: var(--line);
+}
+
+.app-shell[data-theme="dark"] .week-day-number,
+.app-shell[data-theme="dark"] .month-day-number,
+.app-shell[data-theme="dark"] .mini-day,
+.app-shell[data-theme="dark"] .field-label,
+.app-shell[data-theme="dark"] .all-day-field {
+  color: #c5cec5;
+}
+
+.app-shell[data-theme="dark"] .mini-selected,
+.app-shell[data-theme="dark"] .week-day-number.is-current-day,
+.app-shell[data-theme="dark"] .month-day-number.is-current-day {
+  color: #fff;
+}
+
+.app-shell[data-theme="dark"] .mini-day:hover,
+.app-shell[data-theme="dark"] .week-day-number:hover,
+.app-shell[data-theme="dark"] .month-day-number:hover,
+.app-shell[data-theme="dark"] .icon-button:hover,
+.app-shell[data-theme="dark"] .today-button:hover,
+.app-shell[data-theme="dark"] .view-switch button:hover {
+  background: #303a32;
+}
+
+.app-shell[data-theme="dark"] .sidebar-note,
+.app-shell[data-theme="dark"] .calendar-footer,
+.app-shell[data-theme="dark"] .more-events {
+  color: #9da89d;
+}
+
+.app-shell[data-theme="dark"] .color-option {
+  border-color: #202722;
+}
+
+@media (max-width: 700px) {
+  .event-panel {
+    top: auto;
+    width: 100%;
+    max-height: 86vh;
+    border-top: 1px solid #e7eae5;
+    border-left: 0;
+    border-radius: 16px 16px 0 0;
   }
 }

@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 
 import {
   STORAGE_KEY,
+  THEME_STORAGE_KEY,
   deleteEvent,
   formatDateKey,
   getMonthGrid,
   getWeekGrid,
   loadEvents,
+  loadTheme,
+  layoutTimedEvents,
   parseDateKey,
   saveEvents,
+  saveTheme,
   upsertEvent,
 } from "../src/calendar.mjs";
 
@@ -17,11 +21,11 @@ function createStorage(initialValue = null) {
   let value = initialValue;
   return {
     getItem(key) {
-      assert.equal(key, STORAGE_KEY);
+      assert.ok([STORAGE_KEY, THEME_STORAGE_KEY].includes(key));
       return value;
     },
     setItem(key, nextValue) {
-      assert.equal(key, STORAGE_KEY);
+      assert.ok([STORAGE_KEY, THEME_STORAGE_KEY].includes(key));
       value = nextValue;
     },
   };
@@ -34,6 +38,10 @@ test("saves and reloads events from local storage", () => {
     title: "Coffee",
     date: "2026-12-28",
     time: "09:30",
+    allDay: false,
+    duration: 60,
+    color: "sage",
+    notes: "",
   }];
 
   saveEvents(events, storage);
@@ -45,9 +53,48 @@ test("returns an empty list when no events have been saved", () => {
   assert.deepEqual(loadEvents(createStorage()), []);
 });
 
+test("migrates events saved before duration, colour, and notes were available", () => {
+  const storage = createStorage(JSON.stringify([{
+    id: "event-1",
+    title: "Coffee",
+    date: "2026-12-28",
+    time: "09:30",
+  }]));
+
+  assert.deepEqual(loadEvents(storage), [{
+    id: "event-1",
+    title: "Coffee",
+    date: "2026-12-28",
+    time: "09:30",
+    allDay: false,
+    duration: 60,
+    color: "sage",
+    notes: "",
+  }]);
+});
+
+test("recovers corrupted storage after saving a valid calendar", () => {
+  const storage = createStorage("{");
+
+  assert.throws(() => loadEvents(storage), SyntaxError);
+  saveEvents([], storage);
+  assert.deepEqual(loadEvents(storage), []);
+});
+
 test("rejects malformed or invalid saved data", () => {
   assert.throws(() => loadEvents(createStorage("{")), SyntaxError);
   assert.throws(() => loadEvents(createStorage(JSON.stringify([{ id: "1" }]))), /invalid/i);
+  const duplicateId = {
+    id: "same",
+    title: "Duplicate",
+    date: "2026-12-28",
+    time: "",
+    allDay: true,
+    duration: 1440,
+    color: "sage",
+    notes: "",
+  };
+  assert.throws(() => loadEvents(createStorage(JSON.stringify([duplicateId, duplicateId]))), /invalid/i);
 });
 
 test("creates a 42-day month grid that starts on Sunday", () => {
@@ -79,6 +126,10 @@ test("adds and edits events without creating duplicate ids", () => {
     title: "Coffee",
     date: "2026-12-28",
     time: "09:30",
+    allDay: false,
+    duration: 60,
+    color: "sage",
+    notes: "",
   };
   const edited = { ...original, title: "Coffee with Sam" };
 
@@ -88,9 +139,31 @@ test("adds and edits events without creating duplicate ids", () => {
 
 test("deletes only the selected event", () => {
   const events = [
-    { id: "event-1", title: "Coffee", date: "2026-12-28", time: "" },
-    { id: "event-2", title: "Walk", date: "2026-12-28", time: "" },
+    { id: "event-1", title: "Coffee", date: "2026-12-28", time: "", allDay: true, duration: 1440, color: "sage", notes: "" },
+    { id: "event-2", title: "Walk", date: "2026-12-28", time: "", allDay: true, duration: 1440, color: "sage", notes: "" },
   ];
 
   assert.deepEqual(deleteEvent(events, "event-1"), [events[1]]);
+});
+
+test("loads and persists the selected light or dark theme", () => {
+  const storage = createStorage();
+
+  assert.equal(loadTheme(storage), "light");
+  saveTheme("dark", storage);
+  assert.equal(loadTheme(storage), "dark");
+  assert.throws(() => saveTheme("solarized", storage), /invalid calendar theme/i);
+});
+
+test("assigns separate columns to overlapping events and reuses columns after they end", () => {
+  const events = [
+    { id: "a", title: "A", date: "2026-12-28", time: "09:00", allDay: false, duration: 60, color: "sage", notes: "" },
+    { id: "b", title: "B", date: "2026-12-28", time: "09:30", allDay: false, duration: 60, color: "blue", notes: "" },
+    { id: "c", title: "C", date: "2026-12-28", time: "10:30", allDay: false, duration: 30, color: "rose", notes: "" },
+  ];
+
+  assert.deepEqual(
+    layoutTimedEvents(events).map(({ event, column, columns }) => [event.id, column, columns]),
+    [["a", 0, 2], ["b", 1, 2], ["c", 0, 1]],
+  );
 });
