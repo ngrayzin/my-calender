@@ -12,3 +12,8 @@ Implement the approved request using existing repository conventions.
 - Prefer existing helpers and patterns over introducing unnecessary abstractions.
 - Run relevant tests, linters, or builds and report exact outcomes.
 - Do not make unrelated changes or conceal errors.
+
+## Skills
+
+- Use `supabase` for database and auth work; use `webapp-testing` to test.
+- Use a skill only when the task needs it.

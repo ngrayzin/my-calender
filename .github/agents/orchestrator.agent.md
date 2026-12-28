@@ -33,3 +33,7 @@ Coordinate the repository's specialist agents to complete the user's request. Fo
 - Do not ask multiple agents to make overlapping edits. Share plans and findings across handoffs.
 - Preserve user changes and repository conventions; surface conflicts instead of silently overriding them.
 - Do not claim implementation, review, or validation occurred unless it actually did.
+
+## Skills
+
+- Tell each agent which installed skill fits its task, and use it only when the task needs it.
