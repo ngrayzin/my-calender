@@ -1235,6 +1235,19 @@ a:focus-visible {
   .main-panel {
     padding-right: 21px;
     padding-left: 21px;
+    overflow-y: auto;
+  }
+
+  .calendar-content,
+  .week-view,
+  .month-view,
+  .schedule-scroll {
+    flex: 0 0 auto;
+  }
+
+  .schedule-scroll,
+  .month-view {
+    overflow-y: clip;
   }
 
   .sidebar {
@@ -1256,6 +1269,10 @@ a:focus-visible {
     --sidebar-width: 62px;
   }
 
+  .main-panel {
+    padding: 21px 14px 12px;
+  }
+
   .app-shell.sidebar-is-collapsed {
     --sidebar-width: 62px;
   }
@@ -1266,29 +1283,37 @@ a:focus-visible {
     padding: 18px 8px 14px;
   }
 
-  .brand-row,
-  .sidebar-is-collapsed .brand-row {
+  .app-shell:not(.sidebar-is-collapsed) .sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(228px, calc(100vw - 52px));
+    align-items: stretch;
+    overflow-y: auto;
+    padding: 18px 12px 14px;
+    box-shadow: 8px 0 24px #0002;
+  }
+
+  .app-shell:not(.sidebar-is-collapsed) .main-panel {
+    grid-column: 2;
+  }
+
+  .brand-row {
     flex-direction: column;
     gap: 12px;
   }
 
-  .brand > span:not(.brand-mark),
-  .mini-calendar,
-  .calendar-groups,
-  .sidebar-note,
-  .create-button > span:not(.create-plus) {
+  .app-shell.sidebar-is-collapsed .brand > span:not(.brand-mark),
+  .app-shell.sidebar-is-collapsed .mini-calendar,
+  .app-shell.sidebar-is-collapsed .calendar-groups,
+  .app-shell.sidebar-is-collapsed .sidebar-note,
+  .app-shell.sidebar-is-collapsed .create-button > span:not(.create-plus) {
     display: none;
   }
 
-  .create-button,
-  .sidebar-is-collapsed .create-button {
+  .app-shell.sidebar-is-collapsed .create-button {
     width: 42px;
     min-height: 42px;
     padding: 0;
-  }
-
-  .main-panel {
-    padding: 21px 14px 12px;
   }
 
   .topbar {
@@ -1331,7 +1356,9 @@ a:focus-visible {
 
   .week-header {
     grid-template-columns: 42px repeat(7, minmax(84px, 1fr));
-    overflow: hidden;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
   }
 
   .schedule-grid {
@@ -1339,7 +1366,7 @@ a:focus-visible {
   }
 
   .weekdays-only .week-header {
-    min-width: 462px;
+    min-width: 0;
     grid-template-columns: 42px repeat(5, minmax(84px, 1fr));
   }
 
@@ -1397,6 +1424,10 @@ a:focus-visible {
 
   .app-shell.sidebar-is-collapsed {
     --sidebar-width: 52px;
+  }
+
+  .app-shell:not(.sidebar-is-collapsed) .sidebar {
+    width: min(228px, calc(100vw - 52px));
   }
 
   .sidebar {

@@ -481,7 +481,9 @@ function App() {
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [miniMonth, setMiniMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [view, setView] = useState<ViewMode>("week");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => window.matchMedia("(max-width: 700px)").matches,
+  );
   const [eventDialogContainer, setEventDialogContainer] = useState<HTMLDivElement | null>(null);
   const [theme, setTheme] = useState<CalendarTheme>("light");
   const [showWeekends, setShowWeekends] = useState(true);
