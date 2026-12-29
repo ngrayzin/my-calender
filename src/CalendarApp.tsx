@@ -1589,12 +1589,16 @@ function App() {
           {Array.from({ length: 6 }, (_, weekIndex) => {
             const weekDates = monthDays.slice(weekIndex * 7, weekIndex * 7 + 7);
             const weekSegments = monthSegments.filter((segment) => segment.weekIndex === weekIndex);
-            const rows = Math.max(0, ...weekSegments.map((segment) => segment.row + 1));
-            const minHeight = Math.max(110, 82 + rows * 20);
             return (
-              <div className="month-week-row" key={formatDateKey(weekDates[0])} style={{ minHeight }}>
-                {weekDates.map((date) => {
+              <div className="month-week-row" key={formatDateKey(weekDates[0])}>
+                {weekDates.map((date, columnIndex) => {
                   const key = formatDateKey(date);
+                  const spanningRows = weekSegments.reduce(
+                    (count, segment) => segment.startColumn <= columnIndex && segment.endColumn >= columnIndex
+                      ? Math.max(count, segment.row + 1)
+                      : count,
+                    0,
+                  );
                   const dayEvents = eventsForDate(date)
                     .filter((event) => !event.allDay && !isLongTimedEvent(event))
                     .map((event) => {
@@ -1634,7 +1638,7 @@ function App() {
                           if (element) monthEventListRefs.current.set(key, element);
                           else monthEventListRefs.current.delete(key);
                         }}
-                        style={{ marginTop: `${rows * 20}px` }}
+                        style={{ marginTop: `${spanningRows * 20}px` }}
                       >
                         {dayEvents.slice(0, eventDisplay.visibleCount).map((event) =>
                           renderEventButton(
@@ -1741,7 +1745,7 @@ function App() {
         </div>
       </aside>
 
-      <main className="main-panel">
+      <main className={`main-panel ${view === "month" ? "month-mode" : ""}`}>
         <header className="topbar">
           <div className="page-title">
             <span className="eyebrow">{view === "week" ? "YOUR WEEK" : "YOUR MONTH"}</span>

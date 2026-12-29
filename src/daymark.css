@@ -939,13 +939,15 @@ a:focus-visible {
 }
 
 .month-view {
-  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .month-weekdays,
 .month-grid {
   display: grid;
-  min-width: 700px;
+  min-width: 0;
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
@@ -965,16 +967,17 @@ a:focus-visible {
 
 .month-grid {
   display: flex;
-  min-height: 660px;
-  flex: 1 0 660px;
+  min-height: 0;
+  flex: 1 1 0;
   flex-direction: column;
 }
 
 .month-week-row {
   position: relative;
   display: grid;
-  min-width: 700px;
-  flex: 1 0 100px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   border-bottom: 1px solid var(--soft-line);
 }
@@ -1240,7 +1243,6 @@ a:focus-visible {
 
   .calendar-content,
   .week-view,
-  .month-view,
   .schedule-scroll {
     flex: 0 0 auto;
   }
@@ -1248,6 +1250,14 @@ a:focus-visible {
   .schedule-scroll,
   .month-view {
     overflow-y: clip;
+  }
+
+  .main-panel.month-mode {
+    overflow: hidden;
+  }
+
+  .main-panel.month-mode .calendar-content {
+    flex: 1 1 auto;
   }
 
   .sidebar {
@@ -1386,26 +1396,56 @@ a:focus-visible {
 
   .month-grid {
     min-width: 0;
-    min-height: 570px;
-    flex-basis: 570px;
+    min-height: 0;
+    flex: 1 1 0;
   }
 
-  .month-weekdays,
-  .month-week-row {
+  .month-weekdays {
     min-width: 0;
+    min-height: 28px;
+    flex-basis: 28px;
+  }
+
+  .month-weekday {
+    font-size: 9px;
   }
 
   .month-week-row {
-    flex-basis: 85px;
+    min-height: 0;
+    flex: 1 1 0;
   }
 
   .month-cell {
-    padding-right: 4px;
-    padding-left: 4px;
+    padding: 2px 2px 1px;
   }
 
-  .month-event .event-chip-title {
+  .month-day-number {
+    width: 18px;
+    height: 18px;
+    margin-bottom: 0;
+    font-size: 9px;
+  }
+
+  .month-span-layer {
+    top: 22px;
+  }
+
+  .month-event {
+    min-height: 17px;
+    padding-right: 2px;
+    padding-left: 2px;
+  }
+
+  .month-event .event-chip-title,
+  .month-event .event-chip-time {
     font-size: 8px;
+  }
+
+  .more-events {
+    min-height: 17px;
+    padding: 0;
+    font-size: 7px;
+    line-height: 17px;
   }
 
   .calendar-footer {
